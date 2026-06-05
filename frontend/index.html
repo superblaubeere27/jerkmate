@@ -1,0 +1,60 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Russian Text Analyzer</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+  <div class="layout">
+    <header class="site-header">
+      <span class="site-title">Russian Text Analyzer</span>
+    </header>
+
+    <main class="site-main">
+
+      <section class="input-card">
+        <textarea
+          id="text-input"
+          placeholder="Вставьте текст на русском языке…"
+          rows="5"
+          spellcheck="false"
+          autocomplete="off"
+        ></textarea>
+        <div class="input-footer">
+          <button id="analyze-btn" type="button">Analyze</button>
+          <span id="status-msg" class="status-msg">Ctrl+Enter to analyze</span>
+        </div>
+      </section>
+
+      <section class="output-card" id="output-card" hidden>
+        <div class="output-text" id="output-text"></div>
+      </section>
+
+    </main>
+  </div>
+
+  <!-- Floating popup -->
+  <div class="popup" id="popup" role="tooltip" aria-hidden="true">
+    <div class="popup-header">
+      <span class="popup-headword" id="popup-headword"></span>
+      <span class="popup-pos"      id="popup-pos"></span>
+      <span class="popup-ipa"      id="popup-ipa"></span>
+    </div>
+    <div class="popup-tabs" role="tablist">
+      <button class="tab-btn active" data-tab="meanings"    role="tab" aria-selected="true">Meanings</button>
+      <button class="tab-btn"        data-tab="analysis"    role="tab" aria-selected="false">Analysis</button>
+      <button class="tab-btn"        data-tab="inflections" role="tab" aria-selected="false">Inflections</button>
+    </div>
+    <div class="popup-body">
+      <div class="tab-panel active" id="tab-meanings"    role="tabpanel"></div>
+      <div class="tab-panel"        id="tab-analysis"    role="tabpanel"></div>
+      <div class="tab-panel"        id="tab-inflections" role="tabpanel"></div>
+    </div>
+  </div>
+
+  <script src="app.js"></script>
+</body>
+</html>
