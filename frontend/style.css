@@ -179,6 +179,35 @@ textarea::placeholder { color: var(--text-muted); }
   flex-shrink: 0;
 }
 
+.play-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border: 1px solid var(--border);
+  border-radius: 50%;
+  background: var(--surface);
+  color: var(--accent);
+  font-size: .82rem;
+  line-height: 1;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background .12s, border-color .12s, transform .1s;
+}
+.play-btn:hover {
+  background: var(--accent-bg);
+  border-color: var(--accent);
+}
+.play-btn:active {
+  transform: scale(0.92);
+}
+.play-btn--playing {
+  background: var(--accent-bg);
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
 .popup-ipa {
   font-size: .82rem;
   color: var(--text-muted);
@@ -213,7 +242,7 @@ textarea::placeholder { color: var(--text-muted); }
 
 /* scrollable body */
 .popup-body {
-  max-height: 360px;
+  height: 360px;        /* fixed height — never shrinks on tab switch */
   overflow-y: auto;
   overscroll-behavior: contain;
 }

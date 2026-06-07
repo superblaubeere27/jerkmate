@@ -115,6 +115,38 @@ document.addEventListener('DOMContentLoaded', () => {
     btn.addEventListener('click', () => switchTab(btn.dataset.tab))
   );
 
+  // Play pronunciation button
+  $('play-btn').addEventListener('click', () => {
+    const btn = $('play-btn');
+    const url = btn.dataset.audioUrl;
+    if (!url) return;
+
+    btn.textContent = '▌▌';
+    btn.title = 'Playing…';
+    btn.setAttribute('aria-label', 'Playing…');
+    btn.classList.add('play-btn--playing');
+
+    const audio = new Audio(url);
+    audio.addEventListener('ended', () => {
+      btn.textContent = '▶';
+      btn.title = 'Play pronunciation';
+      btn.setAttribute('aria-label', 'Play pronunciation');
+      btn.classList.remove('play-btn--playing');
+    });
+    audio.addEventListener('error', () => {
+      btn.textContent = '▶';
+      btn.title = 'Playback failed';
+      btn.setAttribute('aria-label', 'Playback failed');
+      btn.classList.remove('play-btn--playing');
+    });
+    audio.play().catch(() => {
+      btn.textContent = '▶';
+      btn.title = 'Playback failed';
+      btn.setAttribute('aria-label', 'Playback failed');
+      btn.classList.remove('play-btn--playing');
+    });
+  });
+
   // Keep popup alive when the mouse moves onto it
   $('popup').addEventListener('mouseenter', () => clearTimeout(hideTimer));
   $('popup').addEventListener('mouseleave', () => scheduleHide());
@@ -311,10 +343,42 @@ function fillPopup(tok) {
   ipaEl.textContent = ipa ? `/${ipa}/` : '';
   ipaEl.hidden = !ipa;
 
+  // ── Play button ─────────────────────────────────────────────────────────
+  const audioUrl = getAudioUrl(tok);
+  const playBtn = $('play-btn');
+  if (audioUrl) {
+    playBtn.hidden = false;
+    playBtn.dataset.audioUrl = audioUrl;
+    playBtn.classList.remove('play-btn--playing');
+    playBtn.textContent = '▶';
+    playBtn.title = 'Play pronunciation';
+    playBtn.setAttribute('aria-label', 'Play pronunciation');
+  } else {
+    playBtn.hidden = true;
+    delete playBtn.dataset.audioUrl;
+  }
+
   // ── Tab panels ───────────────────────────────────────────────────────────
   $('tab-meanings').innerHTML    = renderMeanings(tok);
   $('tab-analysis').innerHTML    = renderAnalysis(tok);
   $('tab-inflections').innerHTML = renderInflections(tok);
+}
+
+/**
+ * Find the best available audio URL for a token.
+ * Prefers the entry resolved from the surface form; falls back to alternatives.
+ * Prefers OGG over MP3 when both are available.
+ */
+function getAudioUrl(tok) {
+  const sources = [tok.entry, ...(tok.alternatives ?? [])];
+  for (const src of sources) {
+    if (!src?.pronunciations) continue;
+    for (const pron of src.pronunciations) {
+      if (pron.audio_ogg_url) return pron.audio_ogg_url;
+      if (pron.audio_mp3_url) return pron.audio_mp3_url;
+    }
+  }
+  return null;
 }
 
 /**
