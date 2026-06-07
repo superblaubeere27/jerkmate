@@ -219,6 +219,7 @@ textarea::placeholder { color: var(--text-muted); font-style: italic; }
   flex-shrink: 0;
   transition: background .12s, border-color .12s, color .12s, transform .1s;
 }
+.play-btn[hidden] { display: none; }
 .play-btn:hover {
   background: var(--accent-bg);
   border-color: var(--accent);
