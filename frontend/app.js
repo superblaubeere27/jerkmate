@@ -287,8 +287,8 @@ function switchTab(tabName) {
   document.querySelectorAll('.tab-panel').forEach(p =>
     p.classList.toggle('active', p.id === 'tab-' + tabName)
   );
-  // Re-position popup after the height may have changed
-  if (activeSpan) requestAnimationFrame(() => positionPopup(activeSpan.getBoundingClientRect()));
+  // Do NOT reposition — the popup is still under the mouse and
+  // resizing/moving it would cause the mouseleave to fire and close it.
 }
 
 // ── Popup content ────────────────────────────────────────────────────────────
@@ -500,9 +500,10 @@ function cells(rows, ...requiredTags) {
  */
 function cellHtml(forms, surface) {
   if (!forms.length) return '—';
+  const surfaceNorm = surface.replace(/\u0301/g, '').toLowerCase();
   return forms.map(f => {
-    const norm  = f.replace(/\u0301/g, '');   // strip accent for comparison
-    const match = norm === surface || f === surface;
+    const norm  = f.replace(/\u0301/g, '').toLowerCase();   // strip accent & case for comparison
+    const match = norm === surfaceNorm;
     return match
       ? `<span style="color:var(--accent);font-weight:600">${esc(f)}</span>`
       : esc(f);
