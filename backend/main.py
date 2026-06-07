@@ -20,7 +20,7 @@ from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 
-from .db import lookup, open_db
+from .db import ensure_indexes, lookup, open_db
 from .models import (
     AnalyzeRequest, AnalyzeResponse, DepInfo, Sentence, Span, TokenAnalysis,
 )
@@ -40,6 +40,7 @@ def _make_lifespan(model_size: str):
         load_model(model_size)
         if not _DB_PATH.exists():
             raise RuntimeError(f"Database not found: {_DB_PATH}")
+        ensure_indexes(_DB_PATH)   # idempotent; ~3 s on first run, instant after
         _db_conn = open_db(_DB_PATH)
         print(f"[db] Connected to {_DB_PATH}")
         yield

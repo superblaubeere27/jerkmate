@@ -139,6 +139,19 @@ def ensure_schema(conn: sqlite3.Connection) -> None:
         CREATE INDEX IF NOT EXISTS idx_forms_form ON forms(form);
         CREATE INDEX IF NOT EXISTS idx_forms_source ON forms(source);
         CREATE INDEX IF NOT EXISTS idx_examples_text ON examples(text);
+
+        -- Case-insensitive and accent-stripped lookups on entry headwords.
+        -- Required for matching spaCy lemmas (no accents) against Wiktionary
+        -- headwords that may be stored with combining accent marks (U+0301/U+0300).
+        CREATE INDEX IF NOT EXISTS idx_entries_word_lower
+            ON entries(lower(word));
+        CREATE INDEX IF NOT EXISTS idx_entries_word_plain
+            ON entries(replace(replace(lower(word), char(769), ''), char(768), ''));
+
+        -- Accent-stripped reverse-forms lookup: allows matching a surface token
+        -- like "сумеете" against forms stored as "суме\u0301ете".
+        CREATE INDEX IF NOT EXISTS idx_forms_form_plain
+            ON forms(replace(replace(lower(form), char(769), ''), char(768), ''));
         """
     )
 
