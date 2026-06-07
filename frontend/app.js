@@ -11,13 +11,13 @@ const POS_LABELS = {
 };
 
 const POS_COLORS = {
-  NOUN:'#3b82f6', PROPN:'#3b82f6',
-  VERB:'#059669', AUX:'#059669',
-  ADJ:'#7c3aed', ADV:'#b45309',
-  PRON:'#db2777', DET:'#db2777',
-  NUM:'#475569', ADP:'#475569',
-  CCONJ:'#475569', SCONJ:'#475569',
-  PART:'#475569', INTJ:'#dc2626',
+  NOUN:'#6b6560', PROPN:'#6b6560',
+  VERB:'#6b6560', AUX:'#6b6560',
+  ADJ:'#6b6560', ADV:'#6b6560',
+  PRON:'#6b6560', DET:'#6b6560',
+  NUM:'#6b6560', ADP:'#6b6560',
+  CCONJ:'#6b6560', SCONJ:'#6b6560',
+  PART:'#6b6560', INTJ:'#6b6560',
 };
 
 // Morphological feature display labels
