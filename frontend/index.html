@@ -43,7 +43,15 @@
   <div class="popup" id="popup" role="tooltip" aria-hidden="true">
     <div class="popup-header">
       <span class="popup-headword" id="popup-headword"></span>
-      <button class="play-btn" id="play-btn" title="Play pronunciation" aria-label="Play pronunciation" hidden>▶</button>
+      <button class="play-btn" id="play-btn" title="Play pronunciation" aria-label="Play pronunciation" hidden>
+        <svg class="play-btn__icon play-btn__icon--play" viewBox="0 0 12 12" aria-hidden="true" focusable="false">
+          <path d="M3.25 2 L9.5 6 L3.25 10 Z" fill="currentColor"/>
+        </svg>
+        <svg class="play-btn__icon play-btn__icon--pause" viewBox="0 0 12 12" aria-hidden="true" focusable="false">
+          <rect x="3"   y="2" width="2" height="8" fill="currentColor"/>
+          <rect x="7"   y="2" width="2" height="8" fill="currentColor"/>
+        </svg>
+      </button>
       <span class="popup-pos"      id="popup-pos"></span>
       <span class="popup-ipa"      id="popup-ipa"></span>
     </div>

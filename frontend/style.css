@@ -234,6 +234,22 @@ textarea::placeholder { color: var(--text-muted); font-style: italic; }
   color: var(--accent);
 }
 
+/* Icons: hide the one that doesn't match the current state. */
+.play-btn__icon {
+  display: block;
+  width: 12px;
+  height: 12px;
+  flex-shrink: 0;
+}
+/* Shift the play triangle right by ~5% of its width so its visual centroid
+   lines up with the button center (a right-pointing triangle's centroid
+   sits left of its bounding-box center). */
+.play-btn__icon--play { transform: translateX(0.6px); }
+
+.play-btn__icon--pause { display: none; }
+.play-btn--playing .play-btn__icon--play  { display: none; }
+.play-btn--playing .play-btn__icon--pause { display: block; }
+
 .popup-ipa {
   font-family: var(--font-ui);
   font-size: .8rem;

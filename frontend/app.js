@@ -121,26 +121,22 @@ document.addEventListener('DOMContentLoaded', () => {
     const url = btn.dataset.audioUrl;
     if (!url) return;
 
-    btn.textContent = '▌▌';
     btn.title = 'Playing…';
     btn.setAttribute('aria-label', 'Playing…');
     btn.classList.add('play-btn--playing');
 
     const audio = new Audio(url);
     audio.addEventListener('ended', () => {
-      btn.textContent = '▶';
       btn.title = 'Play pronunciation';
       btn.setAttribute('aria-label', 'Play pronunciation');
       btn.classList.remove('play-btn--playing');
     });
     audio.addEventListener('error', () => {
-      btn.textContent = '▶';
       btn.title = 'Playback failed';
       btn.setAttribute('aria-label', 'Playback failed');
       btn.classList.remove('play-btn--playing');
     });
     audio.play().catch(() => {
-      btn.textContent = '▶';
       btn.title = 'Playback failed';
       btn.setAttribute('aria-label', 'Playback failed');
       btn.classList.remove('play-btn--playing');
@@ -350,7 +346,6 @@ function fillPopup(tok) {
     playBtn.hidden = false;
     playBtn.dataset.audioUrl = audioUrl;
     playBtn.classList.remove('play-btn--playing');
-    playBtn.textContent = '▶';
     playBtn.title = 'Play pronunciation';
     playBtn.setAttribute('aria-label', 'Play pronunciation');
   } else {
