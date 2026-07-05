@@ -512,6 +512,10 @@ function renderInflections(tok) {
     h += renderVerbConjugation(inflections.conjugation, tok.surface);
   } else if (pos_group === 'adjective' && inflections?.declension) {
     h += renderAdjDeclension(inflections.declension, tok.surface);
+  } else if (pos_group === 'pronoun' && inflections?.declension) {
+    h += renderPronounDeclension(inflections.declension, tok.surface);
+  } else if (pos_group === 'numeral' && inflections?.declension) {
+    h += renderNumeralDeclension(inflections.declension, tok.surface);
   } else {
     // Generic: list all Cyrillic inflected rows
     const rows = [
@@ -522,7 +526,7 @@ function renderInflections(tok) {
       h += '<table class="infl-table infl-table--list">';
       for (const r of rows) {
         h += `<tr><td class="case-label">${esc(r.tags.join(', '))}</td>`;
-        h += `<td>${esc(r.form)}</td></tr>`;
+        h += `<td>${cellHtml([r.form], tok.surface)}</td></tr>`;
       }
       h += '</table>';
     }
@@ -549,6 +553,24 @@ function cells(rows, ...requiredTags) {
   const seen = new Set();
   return rows
     .filter(r => requiredTags.every(t => r.tags.includes(t)) && isCyrillic(r.form) && r.form !== '-')
+    .map(r => r.form)
+    .filter(f => { if (seen.has(f)) return false; seen.add(f); return true; });
+}
+
+/**
+ * Like cells() but more flexible for numerals:
+ * requireTags must ALL be present, forbidTags must ALL be absent.
+ * If requireTags is empty, matches rows with no tag requirement other than the case.
+ */
+function cellsFiltered(rows, requireTags, forbidTags) {
+  const seen = new Set();
+  return rows
+    .filter(r => {
+      if (!isCyrillic(r.form) || r.form === '-') return false;
+      if (requireTags.length && !requireTags.every(t => r.tags.includes(t))) return false;
+      if (forbidTags.some(t => r.tags.includes(t))) return false;
+      return true;
+    })
     .map(r => r.form)
     .filter(f => { if (seen.has(f)) return false; seen.add(f); return true; });
 }
@@ -672,6 +694,340 @@ function renderVerbConjugation(table, surface) {
       h += `<tr><td class="case-label">${esc(label)}</td><td>${disp}</td></tr>`;
     }
     h += '</table>';
+  }
+
+  return h;
+}
+
+// ── Personal pronoun helpers ──────────────────────────────────────────────────
+
+/** Known 1st-person singular forms (to distinguish from plural when tags lack number). */
+const PRON_1SG = new Set(['я','меня','мне','мной','мною']);
+/** Known 1st-person plural forms. */
+const PRON_1PL = new Set(['мы','нас','нам','нами']);
+/** Known 2nd-person singular forms. */
+const PRON_2SG = new Set(['ты','тебя','тебе','тобой','тобою']);
+/** Known 2nd-person plural forms. */
+const PRON_2PL = new Set(['вы','вас','вам','вами']);
+
+/** Map a raw form (stripped of accent) to its number if known. */
+function pronounNumber(form) {
+  const plain = form.replace(/\u0301/g, '');
+  if (PRON_1SG.has(plain) || PRON_2SG.has(plain)) return 'singular';
+  if (PRON_1PL.has(plain) || PRON_2PL.has(plain)) return 'plural';
+  return null;
+}
+
+/**
+ * Get Cyrillic forms for a (case, person, number, genderOpt) combination.
+ * genderOpt: 'masc' | 'fem' | null (match any or no gender)
+ */
+function pronCells(rows, case_, person, number, genderOpt) {
+  const seen = new Set();
+  return rows
+    .filter(r => {
+      if (!isCyrillic(r.form) || r.form === '-') return false;
+      if (!r.tags.includes(case_)) return false;
+      if (!r.tags.includes(person)) return false;
+
+      // Number check
+      if (r.tags.includes('plural') || r.tags.includes('singular')) {
+        if (!r.tags.includes(number)) return false;
+      } else {
+        // 1st/2nd person rows often lack number tags — use form heuristic
+        const n = pronounNumber(r.form);
+        if (n && n !== number) return false;
+      }
+
+      // Gender check
+      if (genderOpt === 'masc') {
+        if (!r.tags.includes('masculine') && !r.tags.includes('neuter')) return false;
+      } else if (genderOpt === 'fem') {
+        if (!r.tags.includes('feminine')) return false;
+      } else {
+        // no gender restriction — skip rows that DO have gender (they belong elsewhere)
+        if (r.tags.includes('masculine') || r.tags.includes('feminine') || r.tags.includes('neuter')) return false;
+      }
+
+      // Exclude reflexive
+      if (r.tags.includes('reflexive')) return false;
+
+      // Exclude error tags
+      if (r.tags.includes('error-unrecognized-form')) return false;
+
+      return true;
+    })
+    .map(r => r.form)
+    .filter(f => { if (seen.has(f)) return false; seen.add(f); return true; });
+}
+
+/** Check if these declension rows represent personal pronouns. */
+function isPersonalPronoun(rows) {
+  return rows.some(r => r.tags.includes('personal'));
+}
+
+/** Check if these declension rows represent adjectival pronouns (decline like adjectives). */
+function isAdjectivalPronoun(rows) {
+  return rows.some(r => r.tags.includes('possessive') || r.tags.includes('demonstrative') || r.tags.includes('determiner'))
+    || (rows.filter(r => r.tags.includes('masculine') && r.tags.includes('nominative')).length > 0
+     && rows.filter(r => r.tags.includes('feminine') && r.tags.includes('nominative')).length > 0
+     && rows.filter(r => r.tags.includes('neuter') && r.tags.includes('nominative')).length > 0
+     && rows.filter(r => r.tags.includes('plural') && r.tags.includes('nominative')).length > 0);
+}
+
+// ── Pronoun declension ────────────────────────────────────────────────────────
+
+function renderPronounDeclension(table, surface) {
+  const rows = table.rows;
+
+  // Personal pronouns (я, ты, он, она, оно, мы, вы, они)
+  if (isPersonalPronoun(rows)) {
+    return renderPersonalPronouns(rows, table, surface);
+  }
+
+  // Adjectival pronouns (мой, твой, наш, ваш, этот, тот, etc.)
+  if (isAdjectivalPronoun(rows)) {
+    return renderAdjDeclension(table, surface);
+  }
+
+  // Fallback: generic case-number table (for other pronoun types)
+  return renderGenericPronounDeclension(table, surface);
+}
+
+function renderPersonalPronouns(rows, table, surface) {
+  let h = classNote(table);
+
+  // ── Singular table ──────────────────────────────────────────────────────
+  h += '<p class="infl-section">Singular</p>';
+  h += '<table class="infl-table">';
+  h += '<thead><tr><th></th><th>1st</th><th>2nd</th><th>3rd m/n</th><th>3rd f</th></tr></thead>';
+  h += '<tbody>';
+  for (const c of CASES) {
+    const c1sg = pronCells(rows, c, 'first-person',  'singular', null);
+    const c2sg = pronCells(rows, c, 'second-person', 'singular', null);
+    const c3mn = pronCells(rows, c, 'third-person',  'singular', 'masc');
+    const c3f  = pronCells(rows, c, 'third-person',  'singular', 'fem');
+    if (!c1sg.length && !c2sg.length && !c3mn.length && !c3f.length) continue;
+    h += `<tr><td class="case-label">${CASE_ABBR[c]}</td>`;
+    h += `<td>${cellHtml(c1sg, surface)}</td>`;
+    h += `<td>${cellHtml(c2sg, surface)}</td>`;
+    h += `<td>${cellHtml(c3mn, surface)}</td>`;
+    h += `<td>${cellHtml(c3f, surface)}</td></tr>`;
+  }
+  h += '</tbody></table>';
+
+  // ── Plural table ────────────────────────────────────────────────────────
+  h += '<p class="infl-section">Plural</p>';
+  h += '<table class="infl-table">';
+  h += '<thead><tr><th></th><th>1st</th><th>2nd</th><th>3rd</th></tr></thead>';
+  h += '<tbody>';
+  for (const c of CASES) {
+    const c1pl = pronCells(rows, c, 'first-person',  'plural', null);
+    const c2pl = pronCells(rows, c, 'second-person', 'plural', null);
+    const c3pl = pronCells(rows, c, 'third-person',  'plural', null);
+    if (!c1pl.length && !c2pl.length && !c3pl.length) continue;
+    h += `<tr><td class="case-label">${CASE_ABBR[c]}</td>`;
+    h += `<td>${cellHtml(c1pl, surface)}</td>`;
+    h += `<td>${cellHtml(c2pl, surface)}</td>`;
+    h += `<td>${cellHtml(c3pl, surface)}</td></tr>`;
+  }
+  h += '</tbody></table>';
+
+  // ── Reflexive table ─────────────────────────────────────────────────────
+  const refRows = rows.filter(r =>
+    r.tags.includes('reflexive') && isCyrillic(r.form) && r.form !== '-'
+  );
+  if (refRows.length) {
+    h += '<p class="infl-section">Reflexive</p>';
+    h += '<table class="infl-table">';
+    h += '<thead><tr><th></th><th>Form</th></tr></thead>';
+    h += '<tbody>';
+    for (const c of CASES) {
+      const seen = new Set();
+      const fs = refRows
+        .filter(r => r.tags.includes(c))
+        .map(r => r.form)
+        .filter(f => { if (seen.has(f)) return false; seen.add(f); return true; });
+      if (!fs.length) continue;
+      h += `<tr><td class="case-label">${CASE_ABBR[c]}</td>`;
+      h += `<td>${cellHtml(fs, surface)}</td></tr>`;
+    }
+    h += '</tbody></table>';
+  }
+
+  return h;
+}
+
+/** Generic pronoun declension (e.g. interrogative кто/что, negative никто/ничто). */
+function renderGenericPronounDeclension(table, surface) {
+  const rows = table.rows;
+  let h = classNote(table);
+
+  // Try a case × number table like nouns
+  h += '<table class="infl-table">';
+  h += '<thead><tr><th></th><th>Singular</th><th>Plural</th></tr></thead>';
+  h += '<tbody>';
+  for (const c of CASES) {
+    const sg = cells(rows, c, 'singular');
+    const pl = cells(rows, c, 'plural');
+    // Also catch rows with no number tag
+    const noNum = rows.filter(r =>
+      isCyrillic(r.form) && r.form !== '-' &&
+      r.tags.includes(c) &&
+      !r.tags.includes('singular') && !r.tags.includes('plural') &&
+      !r.tags.includes('personal')
+    );
+    const noNumForms = [...new Set(noNum.map(r => r.form))];
+    if (!sg.length && !pl.length && !noNumForms.length) continue;
+    h += `<tr><td class="case-label">${CASE_ABBR[c]}</td>`;
+    h += `<td>${cellHtml([...sg, ...noNumForms], surface)}</td>`;
+    h += `<td>${cellHtml(pl, surface)}</td></tr>`;
+  }
+  h += '</tbody></table>';
+
+  return h;
+}
+
+// ── Numeral ───────────────────────────────────────────────────────────────────
+
+function renderNumeralDeclension(table, surface) {
+  const allRows = table.rows.filter(r =>
+    isCyrillic(r.form) && r.form !== '-' && !r.tags.includes('dated')
+  );
+
+  const hasGender = allRows.some(r =>
+    r.tags.includes('masculine') || r.tags.includes('feminine') || r.tags.includes('neuter')
+  );
+
+  if (!hasGender) {
+    // Noun-like: case table (like nouns, but handle missing number tags)
+    return renderNounLikeNumeral(table, surface);
+  }
+
+  // ── Adjective-like numeral ───────────────────────────────────────────────
+  let h = classNote(table);
+
+  // Determine columns
+  const hasMasc = allRows.some(r => r.tags.includes('masculine') && !r.tags.includes('plural'));
+  const hasFem  = allRows.some(r => r.tags.includes('feminine')  && !r.tags.includes('plural'));
+  const hasPlur = allRows.some(r => r.tags.includes('plural'));
+
+  // Check if masc and neut are always combined in a single tag set
+  const mascNeutCombined = allRows.some(r =>
+    r.tags.includes('masculine') && r.tags.includes('neuter') && !r.tags.includes('plural')
+  );
+  // Check if masc and neut ever appear separately
+  const mascAlone = allRows.some(r => r.tags.includes('masculine') && !r.tags.includes('neuter') && !r.tags.includes('plural'));
+  const neutAlone = allRows.some(r => r.tags.includes('neuter') && !r.tags.includes('masculine') && !r.tags.includes('plural'));
+
+  const columns = [];
+  if (mascNeutCombined) {
+    columns.push({ key: 'masc-neut', label: 'Masc./Neut.' });
+  } else {
+    if (mascAlone) columns.push({ key: 'masc', label: 'Masc.' });
+    if (neutAlone) columns.push({ key: 'neut', label: 'Neut.' });
+  }
+  if (hasFem)  columns.push({ key: 'fem', label: 'Fem.' });
+  if (hasPlur) columns.push({ key: 'plur', label: 'Plur.' });
+
+  h += '<table class="infl-table">';
+  h += '<thead><tr><th></th>' + columns.map(c => `<th>${c.label}</th>`).join('') + '</tr></thead>';
+  h += '<tbody>';
+
+  for (const c of CASES) {
+    const cellForms = columns.map(col => {
+      return cellHtml(colForms(allRows, c, col), surface);
+    });
+
+    if (cellForms.every(cf => cf === '—')) continue;
+    h += `<tr><td class="case-label">${CASE_ABBR[c]}</td>`;
+    h += cellForms.map(cf => `<td>${cf}</td>`).join('');
+    h += '</tr>';
+  }
+
+  h += '</tbody></table>';
+  return h;
+
+  /** Get forms for a specific case + column combination. */
+  function colForms(rows, case_, col) {
+    let forms;
+    switch (col.key) {
+      case 'masc':
+        forms = cellsFiltered(rows, [case_, 'masculine'], ['plural']);
+        break;
+      case 'neut':
+        // Don't forbid masculine — numerals like один share masc+neut forms in oblique cases
+        forms = cellsFiltered(rows, [case_, 'neuter'], ['plural']);
+        break;
+      case 'masc-neut':
+        // Try combined tag first
+        forms = cellsFiltered(rows, [case_, 'masculine', 'neuter'], ['plural']);
+        if (forms.length) break;
+        // Fallback: union of masc and neut (for rows where they're separate)
+        const m = cellsFiltered(rows, [case_, 'masculine'], ['plural']);
+        const n = cellsFiltered(rows, [case_, 'neuter'], ['plural', 'masculine']);
+        forms = [...new Set([...m, ...n])];
+        break;
+      case 'fem':
+        forms = cellsFiltered(rows, [case_, 'feminine'], ['plural']);
+        break;
+      case 'plur':
+        forms = cellsFiltered(rows, [case_, 'plural'], []);
+        break;
+    }
+    // Fallback: if nothing found, try forms with just this case (no gender/number)
+    // This handles numerals like "два" where oblique cases lose gender distinction.
+    if (!forms.length) {
+      // Try rows that have this case but none of the gender/plural tags
+      const hasAnyGender = rows.some(r => r.tags.includes('masculine') || r.tags.includes('feminine') || r.tags.includes('neuter'));
+      if (hasAnyGender) {
+        const forbid = ['masculine', 'feminine', 'neuter', 'plural', 'singular', 'dated', 'canonical', 'alternative'];
+        forms = cellsFiltered(rows, [case_], forbid);
+      }
+    }
+    return forms;
+  }
+}
+
+
+
+/**
+ * Render noun-like numerals (e.g., пять, шесть, три, сто, тысяча, восемь).
+ * These have case forms like nouns, but some (like "восемь") lack singular/plural tags.
+ */
+function renderNounLikeNumeral(table, surface) {
+  const rows = table.rows.filter(r => isCyrillic(r.form) && r.form !== '-' && !r.tags.includes('dated'));
+  let h = classNote(table);
+
+  // Check if we have explicit number tags
+  const hasNumber = rows.some(r => r.tags.includes('singular') || r.tags.includes('plural'));
+
+  if (hasNumber) {
+    // Full case × number table (like nouns)
+    h += '<table class="infl-table">';
+    h += '<thead><tr><th></th><th>Singular</th><th>Plural</th></tr></thead>';
+    h += '<tbody>';
+    for (const c of CASES) {
+      const sg = cells(rows, c, 'singular');
+      const pl = cells(rows, c, 'plural');
+      if (!sg.length && !pl.length) continue;
+      h += `<tr><td class="case-label">${CASE_ABBR[c]}</td>`;
+      h += `<td>${cellHtml(sg, surface)}</td>`;
+      h += `<td>${cellHtml(pl, surface)}</td></tr>`;
+    }
+    h += '</tbody></table>';
+  } else {
+    // No number tags — simple case list (e.g., восемь, сорок, девяносто)
+    h += '<table class="infl-table">';
+    h += '<thead><tr><th></th><th>Form</th></tr></thead>';
+    h += '<tbody>';
+    for (const c of CASES) {
+      const fs = cellsFiltered(rows, [c], ['dated', 'canonical', 'alternative']);
+      if (!fs.length) continue;
+      h += `<tr><td class="case-label">${CASE_ABBR[c]}</td>`;
+      h += `<td>${cellHtml(fs, surface)}</td></tr>`;
+    }
+    h += '</tbody></table>';
   }
 
   return h;

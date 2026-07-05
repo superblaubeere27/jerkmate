@@ -15,6 +15,7 @@
         pkgs.python3Packages.virtualenv
         pkgs.stdenv.cc.cc.lib
         pkgs.zlib
+        pkgs.sqlite
       ];
 
       shellHook = ''
