@@ -6,13 +6,39 @@
   outputs = { self, nixpkgs }: let
     system = "x86_64-linux";
     pkgs = nixpkgs.legacyPackages.${system};
+
+    # Fetch the Russian spaCy large model wheel (no pip needed)
+    ruSpacyModel = pkgs.fetchurl {
+      url = "https://github.com/explosion/spacy-models/releases/download/ru_core_news_lg-3.8.0/ru_core_news_lg-3.8.0-py3-none-any.whl";
+      hash = "sha256-kL1YS+hncrZH4bFc3GLgnTpxgihO4j2pXhnCv3GqAYk=";
+    };
+
+    # Build the wheel into a proper Python package
+    ruSpacyModelPkg = pkgs.python3.pkgs.buildPythonPackage {
+      name = "ru_core_news_lg";
+      src = ruSpacyModel;
+      format = "wheel";
+      doCheck = false;
+      pythonImportsCheck = [ "ru_core_news_lg" ];
+      propagatedBuildInputs = [
+        pkgs.python3.pkgs.spacy
+        pkgs.python3.pkgs.pymorphy3
+      ];
+    };
+
+    # Self-contained Python environment – no venv, no pip downloads
+    pythonEnv = pkgs.python3.withPackages (ps: [
+      ps.fastapi
+      ps.uvicorn
+      ps.spacy
+      ps.pydantic
+      ruSpacyModelPkg
+    ]);
   in {
     devShells.${system}.default = pkgs.mkShell {
       name = "jerkmate-dev";
       packages = [
-        pkgs.python3
-        pkgs.python3Packages.pip
-        pkgs.python3Packages.virtualenv
+        pythonEnv
         pkgs.stdenv.cc.cc.lib
         pkgs.zlib
         pkgs.sqlite
@@ -21,28 +47,10 @@
       shellHook = ''
         export LD_LIBRARY_PATH="${pkgs.stdenv.cc.cc.lib}/lib:${pkgs.zlib}/lib:$LD_LIBRARY_PATH"
 
-        if [ ! -d .venv ]; then
-          echo "[setup] Creating virtualenv..."
-          python -m venv .venv
-          echo "[setup] Installing Python dependencies..."
-          .venv/bin/pip install --quiet -r requirements.txt
-        fi
-
-        source .venv/bin/activate
-
-        if ! python -c "import ru_core_news_sm" 2>/dev/null && \
-           ! python -c "import ru_core_news_md" 2>/dev/null && \
-           ! python -c "import ru_core_news_lg" 2>/dev/null; then
-          echo " [!] No spaCy Russian model found. Run the first-time setup step above."
-        fi
-
         echo ""
         echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
         echo " Russian Text Analyzer — dev environment ready"
         echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
-        echo ""
-        echo " First-time setup (if not done yet):"
-        echo "   python -m spacy download ru_core_news_lg"
         echo ""
         echo " Run the server:"
         echo "   python -m backend.main                   lg model (default, most accurate)"

@@ -59,6 +59,7 @@ def analyze_text(text: str) -> list[dict]:
     doc = nlp(text)
     sentences = []
     for sent in doc.sents:
+        print(sent.text)
         sentences.append({
             "text": sent.text,
             "start": sent.start_char,

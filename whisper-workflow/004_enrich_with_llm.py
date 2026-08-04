@@ -25,7 +25,7 @@ from pathlib import Path
 from typing import List, Optional
 
 from google import genai
-from pydantic import BaseModel, Field, TypeAdapter
+from pydantic import BaseModel, Field, TypeAdapter, model_validator
 
 
 # ---------------------------------------------------------------------------
@@ -51,13 +51,22 @@ class SentencePart(BaseModel):
     )
     lemTrans: Optional[str] = Field(
         default=None,
-        description="Deutsche Übersetzung des Lemmas. Omit if lemma is omitted."
+        description="Deutsche Übersetzung des Lemmas. Required when lemma is present."
     )
     context: Optional[str] = Field(
         default=None,
         description="Deutsche Erklärung zu Idiomen, Partikeln oder Bedeutungsnuancen. "
                     "NIEMALS ASR-Fehler erklären! Omit entirely for straightforward literal words."
     )
+
+    @model_validator(mode="after")
+    def check_lemTrans_with_lemma(self):
+        if self.lemma is not None and self.lemTrans is None:
+            raise ValueError(
+                f"lemTrans is required when lemma is present. "
+                f"phrase={self.phrase!r}, lemma={self.lemma!r}"
+            )
+        return self
 
 
 class Sentence(BaseModel):
@@ -82,12 +91,24 @@ def sentence_array_schema() -> dict:
     """Build a plain JSON Schema for an array of Sentence objects.
     Gemini expects the schema to match the exact output shape (a JSON array).
     We inline the Sentence schema (removing the top-level title/description)
-    and keep $defs for nested types like SentencePart."""
+    and keep $defs for nested types like SentencePart.
+
+    IMPORTANT: lemTrans is manually added to SentencePart's required list
+    so Gemini MUST include the key in every part. The field is Optional[str]
+    in Pydantic (allows null), but marking it required in the schema forces
+    the model to provide it — it will use null when lemma is omitted,
+    and a real string when lemma is present."""
     s = Sentence.model_json_schema()
     defs = s.get("$defs", {})
     # Add Sentence itself into $defs so the $ref in items resolves
     sentence_def = {k: v for k, v in s.items() if k != "$defs"}
     defs["Sentence"] = sentence_def
+    # Force lemTrans and lemma into required so Gemini never skips them
+    sp_schema = defs.get("SentencePart", {})
+    req = sp_schema.setdefault("required", [])
+    for field in ("lemTrans", "lemma"):
+        if field not in req:
+            req.append(field)
     return {
         "type": "array",
         "items": {"$ref": "#/$defs/Sentence"},
@@ -257,6 +278,15 @@ def main():
                 llm_text = f"__LLM_ERROR__: {last_error}"
 
             record = build_output_record(line, llm_text, validated=validated)
+            # Post-process: strip null lemma/lemTrans (model was forced to include
+            # them by the schema, but we don't want "lemma": null in the output)
+            if validated:
+                for sent in record["llm"]["output"]:
+                    for part in sent["parts"]:
+                        if part.get("lemma") is None:
+                            del part["lemma"]
+                        if part.get("lemTrans") is None:
+                            del part["lemTrans"]
             out_f.write(json.dumps(record, ensure_ascii=False) + "\n")
             out_f.flush()
 

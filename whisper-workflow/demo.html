@@ -1,0 +1,827 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Whisper Workflow — Forced Alignment Demo</title>
+<style>
+  *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+  :root {
+    --bg: #1a1a2e;
+    --surface: #16213e;
+    --surface2: #1e2d50;
+    --accent: #e94560;
+    --accent2: #0f3460;
+    --text: #e8e8e8;
+    --text-dim: #8892b0;
+    --green: #2ecc71;
+    --yellow: #f1c40f;
+    --orange: #e67e22;
+    --red: #e74c3c;
+    --word-gap: 4px;
+    --word-radius: 6px;
+  }
+
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Noto Sans', sans-serif;
+    background: var(--bg);
+    color: var(--text);
+    min-height: 100vh;
+    display: flex;
+    flex-direction: column;
+  }
+
+  /* ── Header ─────────────────────────────────────── */
+  header {
+    background: var(--surface);
+    padding: 16px 24px;
+    display: flex;
+    align-items: center;
+    gap: 16px;
+    flex-wrap: wrap;
+    border-bottom: 2px solid var(--accent2);
+    position: sticky;
+    top: 0;
+    z-index: 100;
+  }
+  header h1 {
+    font-size: 18px;
+    font-weight: 600;
+    color: var(--accent);
+    letter-spacing: 0.5px;
+    white-space: nowrap;
+  }
+  header .spacer { flex: 1; }
+
+  .btn {
+    background: var(--accent2);
+    color: var(--text);
+    border: none;
+    padding: 8px 16px;
+    border-radius: 6px;
+    cursor: pointer;
+    font-size: 13px;
+    font-weight: 500;
+    transition: background .15s, transform .1s;
+  }
+  .btn:hover { background: var(--accent); color: #fff; }
+  .btn:active { transform: scale(.96); }
+  .btn.playing { background: var(--green); }
+  .btn.playing:hover { background: #27ae60; }
+
+  /* ── Progress bar ───────────────────────────────── */
+  #progress-bar-wrap {
+    width: 100%;
+    height: 4px;
+    background: var(--surface2);
+    cursor: pointer;
+    position: sticky;
+    top: 60px;
+    z-index: 99;
+  }
+  #progress-bar {
+    height: 100%;
+    width: 0%;
+    background: linear-gradient(90deg, var(--accent2), var(--accent));
+    transition: width .05s linear;
+    position: relative;
+  }
+  #progress-bar::after {
+    content: '';
+    position: absolute;
+    right: -5px;
+    top: -4px;
+    width: 12px;
+    height: 12px;
+    border-radius: 50%;
+    background: var(--accent);
+    opacity: 0;
+    transition: opacity .2s;
+  }
+  #progress-bar-wrap:hover #progress-bar::after { opacity: 1; }
+
+  /* ── Time display ───────────────────────────────── */
+  #time-display {
+    font-family: 'SF Mono', 'Fira Code', 'Consolas', monospace;
+    font-size: 13px;
+    color: var(--text-dim);
+    white-space: nowrap;
+    min-width: 140px;
+    text-align: right;
+  }
+
+  /* ── Main layout ────────────────────────────────── */
+  .main-grid {
+    display: grid;
+    grid-template-columns: 1fr 340px;
+    gap: 0;
+    flex: 1;
+    height: calc(100vh - 64px - 4px);
+  }
+  @media (max-width: 900px) {
+    .main-grid { grid-template-columns: 1fr; }
+  }
+
+  /* ── Transcript panel ───────────────────────────── */
+  #transcript-panel {
+    overflow-y: auto;
+    padding: 20px 24px 80px;
+    background: var(--bg);
+    line-height: 1.7;
+    font-size: 15px;
+  }
+
+  /* Chunk display */
+  .chunk {
+    margin-bottom: 6px;
+    padding: 4px 8px;
+    border-radius: 8px;
+    transition: background .15s;
+    border-left: 3px solid transparent;
+  }
+  .chunk.active {
+    background: rgba(233, 69, 96, .08);
+    border-left-color: var(--accent);
+  }
+  .chunk.past { opacity: .45; }
+  .chunk.future { opacity: .7; }
+
+  .word {
+    display: inline-block;
+    padding: 0 var(--word-gap);
+    border-radius: var(--word-radius);
+    transition: background .1s, color .1s;
+    cursor: default;
+    position: relative;
+  }
+  .word.active {
+    background: var(--accent);
+    color: #fff;
+    transform: scale(1.04);
+  }
+  .word.aligned { cursor: pointer; }
+  .word.aligned:hover { background: var(--accent2); color: #fff; }
+  .word.no-align { color: var(--text-dim); font-style: italic; }
+
+  /* Score colors */
+  .word.score-high { border-bottom: 2px solid var(--green); }
+  .word.score-mid  { border-bottom: 2px solid var(--yellow); }
+  .word.score-low  { border-bottom: 2px solid var(--orange); }
+
+  /* Tooltip */
+  .word .tooltip {
+    display: none;
+    position: absolute;
+    bottom: calc(100% + 6px);
+    left: 50%;
+    transform: translateX(-50%);
+    background: var(--surface);
+    color: var(--text);
+    font-size: 12px;
+    padding: 4px 10px;
+    border-radius: 6px;
+    white-space: nowrap;
+    z-index: 10;
+    box-shadow: 0 4px 12px rgba(0,0,0,.5);
+    pointer-events: none;
+    font-family: 'SF Mono', 'Fira Code', monospace;
+  }
+  .word:hover .tooltip { display: block; }
+
+  /* ── Side panel ─────────────────────────────────── */
+  #side-panel {
+    background: var(--surface);
+    border-left: 1px solid var(--surface2);
+    overflow-y: auto;
+    padding: 20px 16px;
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+  }
+  #side-panel h3 {
+    font-size: 13px;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 1px;
+    color: var(--text-dim);
+    margin-bottom: 4px;
+  }
+
+  /* Current word info */
+  #word-info {
+    background: var(--surface2);
+    border-radius: 10px;
+    padding: 16px;
+  }
+  #word-info .word-text {
+    font-size: 22px;
+    font-weight: 700;
+    margin-bottom: 8px;
+  }
+  #word-info .detail-row {
+    display: flex;
+    justify-content: space-between;
+    font-size: 13px;
+    padding: 4px 0;
+    border-bottom: 1px solid rgba(255,255,255,.05);
+  }
+  #word-info .detail-row:last-child { border-bottom: none; }
+  #word-info .label { color: var(--text-dim); }
+  #word-info .value { font-family: 'SF Mono', 'Fira Code', monospace; }
+  #word-info .no-word { color: var(--text-dim); font-style: italic; font-size: 14px; padding: 12px 0; }
+
+  /* Score meter */
+  .score-meter {
+    width: 100%;
+    height: 6px;
+    background: #333;
+    border-radius: 3px;
+    overflow: hidden;
+    margin-top: 4px;
+  }
+  .score-meter-fill {
+    height: 100%;
+    border-radius: 3px;
+    transition: width .2s;
+  }
+  .score-meter-fill.high { background: var(--green); }
+  .score-meter-fill.mid  { background: var(--yellow); }
+  .score-meter-fill.low  { background: var(--orange); }
+
+  /* Stats */
+  #stats {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 8px;
+  }
+  .stat-card {
+    background: var(--surface2);
+    border-radius: 8px;
+    padding: 12px;
+    text-align: center;
+  }
+  .stat-card .number {
+    font-size: 24px;
+    font-weight: 700;
+    color: var(--accent);
+  }
+  .stat-card .label {
+    font-size: 11px;
+    color: var(--text-dim);
+    text-transform: uppercase;
+    letter-spacing: .5px;
+    margin-top: 2px;
+  }
+
+  /* Timeline */
+  #timeline {
+    flex: 1;
+    min-height: 120px;
+    background: var(--surface2);
+    border-radius: 10px;
+    padding: 12px;
+    position: relative;
+    overflow: hidden;
+  }
+  #timeline canvas {
+    width: 100%;
+    height: 100%;
+    display: block;
+  }
+
+  /* ── Scrollbar ──────────────────────────────────── */
+  ::-webkit-scrollbar { width: 6px; }
+  ::-webkit-scrollbar-track { background: transparent; }
+  ::-webkit-scrollbar-thumb { background: var(--surface2); border-radius: 3px; }
+  ::-webkit-scrollbar-thumb:hover { background: var(--accent2); }
+
+  /* ── Loading ────────────────────────────────────── */
+  #loading {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    height: 100vh;
+    font-size: 18px;
+    color: var(--text-dim);
+    flex-direction: column;
+    gap: 16px;
+  }
+  .spinner {
+    width: 40px;
+    height: 40px;
+    border: 4px solid var(--surface2);
+    border-top-color: var(--accent);
+    border-radius: 50%;
+    animation: spin .8s linear infinite;
+  }
+  @keyframes spin { to { transform: rotate(360deg); } }
+</style>
+</head>
+<body>
+
+<div id="loading">
+  <div class="spinner"></div>
+  <span>Loading alignment data…</span>
+</div>
+
+<header id="app-header" style="display:none">
+  <h1>🎤 Forced Alignment Demo</h1>
+  <span id="time-display">00:00.000 / 00:00.000</span>
+  <div class="spacer"></div>
+  <button id="btn-play" class="btn">▶ Play</button>
+  <button id="btn-skip-back" class="btn">⏪ 5s</button>
+  <button id="btn-speed" class="btn">1×</button>
+</header>
+
+<div id="progress-bar-wrap" style="display:none">
+  <div id="progress-bar"></div>
+</div>
+
+<div class="main-grid" id="main-grid" style="display:none">
+  <!-- Transcript -->
+  <div id="transcript-panel"></div>
+
+  <!-- Side panel -->
+  <div id="side-panel">
+    <div id="word-info">
+      <h3>Current Word</h3>
+      <div class="no-word">⏸ Paused</div>
+    </div>
+
+    <div>
+      <h3>Statistics</h3>
+      <div id="stats">
+        <div class="stat-card">
+          <div class="number" id="stat-chunks">0</div>
+          <div class="label">Chunks</div>
+        </div>
+        <div class="stat-card">
+          <div class="number" id="stat-words">0</div>
+          <div class="label">Words</div>
+        </div>
+        <div class="stat-card">
+          <div class="number" id="stat-aligned">0</div>
+          <div class="label">Aligned</div>
+        </div>
+        <div class="stat-card">
+          <div class="number" id="stat-duration">0s</div>
+          <div class="label">Duration</div>
+        </div>
+      </div>
+    </div>
+
+    <div id="timeline">
+      <h3>Word Timeline</h3>
+      <canvas id="timeline-canvas"></canvas>
+    </div>
+  </div>
+</div>
+
+<audio id="audio" preload="auto"></audio>
+
+<script>
+const ALIGNED_JSON = 'output-cuda-test/kap1-aligned.json';
+const AUDIO_FILE   = 'kap1.mp3';
+
+// ── State ──────────────────────────────────────────────────────
+let data = null;          // aligned JSON
+let audio = null;         // Audio element
+let words = [];           // Flat list: {word, start, end, score, chunkIdx}
+let wordLookup = [];      // Sorted by start time
+let activeWordIdx = -1;
+let animFrame = null;
+let playbackSpeed = 1;
+let isPlaying = false;
+let activeChunkIdx = -1;
+
+// ── Load data ──────────────────────────────────────────────────
+async function init() {
+  try {
+    const resp = await fetch(ALIGNED_JSON);
+    data = await resp.json();
+  } catch (e) {
+    document.getElementById('loading').innerHTML =
+      `<div style="color:var(--accent);font-size:16px">✗ Failed to load ${ALIGNED_JSON}</div>
+       <div style="color:var(--text-dim);font-size:13px">Make sure you're serving via HTTP (not file://).<br>
+       Try: <code style="background:#333;padding:2px 6px;border-radius:4px">python3 -m http.server 12321</code></div>`;
+    return;
+  }
+
+  // Build flat word list
+  data.chunks.forEach((chunk, ci) => {
+    (chunk.words || []).forEach(w => {
+      words.push({ ...w, chunkIdx: ci });
+    });
+  });
+  wordLookup = [...words].sort((a, b) => a.start - b.start);
+
+  // Setup audio
+  audio = document.getElementById('audio');
+  audio.src = AUDIO_FILE;
+  audio.preload = 'auto';
+
+  // Render transcript
+  renderTranscript();
+
+  // Stats
+  const totalWords = data.word_segments ? data.word_segments.length : words.length;
+  const aligned = words.filter(w => w.score !== undefined).length;
+  const dur = data.chunks.length > 0
+    ? data.chunks[data.chunks.length - 1].timestamp[1]
+    : 0;
+
+  document.getElementById('stat-chunks').textContent = data.chunks.length;
+  document.getElementById('stat-words').textContent = totalWords;
+  document.getElementById('stat-aligned').textContent = aligned;
+  document.getElementById('stat-duration').textContent = dur.toFixed(0) + 's';
+
+  drawTimeline();
+
+  // Show UI
+  document.getElementById('loading').style.display = 'none';
+  document.getElementById('app-header').style.display = '';
+  document.getElementById('progress-bar-wrap').style.display = '';
+  document.getElementById('main-grid').style.display = '';
+
+  // Events
+  audio.addEventListener('timeupdate', onTimeUpdate);
+  audio.addEventListener('play', () => { isPlaying = true; updatePlayBtn(); });
+  audio.addEventListener('pause', () => { isPlaying = false; updatePlayBtn(); });
+  audio.addEventListener('ended', () => { isPlaying = false; updatePlayBtn(); });
+
+  // Keyboard shortcuts
+  document.addEventListener('keydown', e => {
+    if (e.target.tagName === 'INPUT') return;
+    if (e.code === 'Space') { e.preventDefault(); togglePlay(); }
+    if (e.code === 'ArrowLeft')  skip(-5);
+    if (e.code === 'ArrowRight') skip(5);
+  });
+
+  // Start the update loop
+  updateLoop();
+}
+
+// ── Render transcript ──────────────────────────────────────────
+function renderTranscript() {
+  const panel = document.getElementById('transcript-panel');
+  panel.innerHTML = '';
+
+  data.chunks.forEach((chunk, ci) => {
+    const div = document.createElement('div');
+    div.className = 'chunk future';
+    div.dataset.chunkIdx = ci;
+
+    const text = chunk.text || '';
+    const wMap = {};  // word text → alignment info
+    (chunk.words || []).forEach(w => {
+      // Use approximate position in text to map
+      wMap[w.word] = w;
+    });
+
+    // Tokenize the text into words (by spaces), preserve punctuation
+    const tokens = text.split(/(\s+)/).filter(t => t.length > 0);
+    let wordIdxInChunk = 0;
+    let wordIdxInAlign = 0;
+
+    tokens.forEach(token => {
+      if (token.trim().length === 0) {
+        // Whitespace — preserve it
+        const span = document.createElement('span');
+        span.textContent = token;
+        span.style.whiteSpace = 'pre';
+        div.appendChild(span);
+        return;
+      }
+
+      const span = document.createElement('span');
+      span.className = 'word';
+      span.textContent = token;
+
+      // Try to find matching alignment data
+      const alignWord = (chunk.words || [])[wordIdxInAlign];
+      if (alignWord && alignWord.word === token) {
+        span.classList.add('aligned');
+        const score = alignWord.score !== undefined ? alignWord.score : 0;
+        if (score > 0.8) span.classList.add('score-high');
+        else if (score > 0.5) span.classList.add('score-mid');
+        else span.classList.add('score-low');
+
+        // Tooltip
+        const tip = document.createElement('span');
+        tip.className = 'tooltip';
+        tip.textContent = `${alignWord.start.toFixed(3)}s → ${alignWord.end.toFixed(3)}s  |  score: ${score.toFixed(3)}`;
+        span.appendChild(tip);
+
+        span.dataset.wordStart = alignWord.start;
+        span.dataset.wordEnd = alignWord.end;
+        span.dataset.wordScore = score;
+        span.dataset.alignIdx = wordIdxInAlign;
+        wordIdxInAlign++;
+      } else {
+        span.classList.add('no-align');
+      }
+
+      div.appendChild(span);
+      wordIdxInChunk++;
+    });
+
+    panel.appendChild(div);
+  });
+}
+
+// ── Time update ────────────────────────────────────────────────
+function onTimeUpdate() {
+  if (!audio) return;
+  const t = audio.currentTime;
+  const dur = audio.duration || 1;
+
+  // Progress bar
+  document.getElementById('progress-bar').style.width = `${(t / dur) * 100}%`;
+
+  // Time display
+  document.getElementById('time-display').textContent =
+    `${fmtTime(t)} / ${fmtTime(dur)}`;
+}
+
+function fmtTime(s) {
+  const m = Math.floor(s / 60);
+  const sec = s % 60;
+  return `${String(m).padStart(2,'0')}:${sec.toFixed(3).padStart(7,'0')}`;
+}
+
+// ── Update loop (animation frame) ──────────────────────────────
+function updateLoop() {
+  if (!audio || !data) { animFrame = requestAnimationFrame(updateLoop); return; }
+
+  const t = audio.currentTime;
+
+  // Find active word
+  let newWordIdx = -1;
+  for (let i = 0; i < wordLookup.length; i++) {
+    const w = wordLookup[i];
+    if (t >= w.start && t < w.end) {
+      newWordIdx = i;
+      break;
+    }
+  }
+
+  // Find active chunk
+  let newChunkIdx = -1;
+  for (let i = 0; i < data.chunks.length; i++) {
+    const [cs, ce] = data.chunks[i].timestamp;
+    if (t >= cs && t < ce) { newChunkIdx = i; break; }
+  }
+
+  // Update word highlight
+  if (newWordIdx !== activeWordIdx) {
+    // Clear old
+    if (activeWordIdx >= 0 && wordLookup[activeWordIdx]) {
+      const oldW = wordLookup[activeWordIdx];
+      const chunkEl = document.querySelector(`.chunk[data-chunk-idx="${oldW.chunkIdx}"]`);
+      if (chunkEl) {
+        const spans = chunkEl.querySelectorAll('.word.aligned');
+        const idxInChunk = (data.chunks[oldW.chunkIdx].words || []).findIndex(
+          w => w.word === oldW.word && Math.abs(w.start - oldW.start) < 0.001
+        );
+        if (idxInChunk >= 0 && spans[idxInChunk]) {
+          spans[idxInChunk].classList.remove('active');
+        }
+      }
+    }
+
+    activeWordIdx = newWordIdx;
+
+    if (activeWordIdx >= 0 && wordLookup[activeWordIdx]) {
+      const newW = wordLookup[activeWordIdx];
+      const chunkEl = document.querySelector(`.chunk[data-chunk-idx="${newW.chunkIdx}"]`);
+      if (chunkEl) {
+        const spans = chunkEl.querySelectorAll('.word.aligned');
+        const idxInChunk = (data.chunks[newW.chunkIdx].words || []).findIndex(
+          w => w.word === newW.word && Math.abs(w.start - newW.start) < 0.001
+        );
+        if (idxInChunk >= 0 && spans[idxInChunk]) {
+          spans[idxInChunk].classList.add('active');
+          // Scroll into view
+          spans[idxInChunk].scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+        }
+      }
+
+      // Update word info panel
+      updateWordInfo(newW);
+    } else {
+      // No word active
+      document.querySelector('#word-info .no-word').style.display = '';
+      document.querySelector('#word-info .detail-rows')?.remove();
+    }
+  }
+
+  // Update chunk highlights
+  if (newChunkIdx !== activeChunkIdx) {
+    if (activeChunkIdx >= 0) {
+      const old = document.querySelector(`.chunk[data-chunk-idx="${activeChunkIdx}"]`);
+      if (old) old.className = 'chunk past';
+    }
+    activeChunkIdx = newChunkIdx;
+    if (activeChunkIdx >= 0) {
+      const cur = document.querySelector(`.chunk[data-chunk-idx="${activeChunkIdx}"]`);
+      if (cur) cur.className = 'chunk active';
+      // Mark all future
+      for (let i = activeChunkIdx + 1; i < data.chunks.length; i++) {
+        const el = document.querySelector(`.chunk[data-chunk-idx="${i}"]`);
+        if (el) el.className = 'chunk future';
+      }
+    }
+  }
+
+  // Update timeline cursor
+  drawTimeline(t);
+
+  animFrame = requestAnimationFrame(updateLoop);
+}
+
+// ── Word info panel ────────────────────────────────────────────
+function updateWordInfo(w) {
+  const info = document.getElementById('word-info');
+  const noWord = info.querySelector('.no-word');
+  noWord.style.display = 'none';
+
+  let rows = info.querySelector('.detail-rows');
+  if (!rows) {
+    rows = document.createElement('div');
+    rows.className = 'detail-rows';
+    info.appendChild(rows);
+  }
+
+  const score = w.score !== undefined ? w.score : 0;
+  const scoreClass = score > 0.8 ? 'high' : score > 0.5 ? 'mid' : 'low';
+
+  rows.innerHTML = `
+    <div class="word-text">${escHtml(w.word)}</div>
+    <div class="detail-row">
+      <span class="label">Start</span>
+      <span class="value">${w.start.toFixed(3)}s</span>
+    </div>
+    <div class="detail-row">
+      <span class="label">End</span>
+      <span class="value">${w.end.toFixed(3)}s</span>
+    </div>
+    <div class="detail-row">
+      <span class="label">Duration</span>
+      <span class="value">${(w.end - w.start).toFixed(3)}s</span>
+    </div>
+    <div class="detail-row">
+      <span class="label">Confidence</span>
+      <span class="value">${(score * 100).toFixed(1)}%</span>
+    </div>
+    <div class="score-meter">
+      <div class="score-meter-fill ${scoreClass}" style="width:${score * 100}%"></div>
+    </div>
+    <div class="detail-row" style="margin-top:8px">
+      <span class="label">Chunk</span>
+      <span class="value">#${w.chunkIdx + 1}</span>
+    </div>
+  `;
+}
+
+// ── Timeline canvas ────────────────────────────────────────────
+function drawTimeline(cursorTime) {
+  const canvas = document.getElementById('timeline-canvas');
+  const rect = canvas.parentElement.getBoundingClientRect();
+  const dpr = window.devicePixelRatio || 1;
+  const w = rect.width - 24;
+  const h = 100;
+  canvas.width = w * dpr;
+  canvas.height = h * dpr;
+  canvas.style.width = w + 'px';
+  canvas.style.height = h + 'px';
+  const ctx = canvas.getContext('2d');
+  ctx.scale(dpr, dpr);
+
+  const dur = data && data.chunks.length > 0
+    ? data.chunks[data.chunks.length - 1].timestamp[1]
+    : 1;
+
+  ctx.clearRect(0, 0, w, h);
+
+  if (!data || !words.length) return;
+
+  // Draw word bars
+  const barH = 12;
+  const y = 20;
+  words.forEach(ww => {
+    const x1 = (ww.start / dur) * w;
+    const x2 = (ww.end / dur) * w;
+    const bw = Math.max(1, x2 - x1);
+    const score = ww.score !== undefined ? ww.score : 0;
+    ctx.fillStyle = score > 0.8 ? 'rgba(46,204,113,.7)'
+                  : score > 0.5 ? 'rgba(241,196,15,.7)'
+                  : 'rgba(231,76,60,.7)';
+    ctx.fillRect(x1, y, bw, barH);
+  });
+
+  // Chunk boundaries
+  ctx.strokeStyle = 'rgba(255,255,255,.1)';
+  ctx.lineWidth = 1;
+  data.chunks.forEach(ch => {
+    const x = (ch.timestamp[0] / dur) * w;
+    ctx.beginPath();
+    ctx.moveTo(x, 10);
+    ctx.lineTo(x, y + barH + 10);
+    ctx.stroke();
+  });
+
+  // Cursor
+  if (cursorTime !== undefined) {
+    const cx = (cursorTime / dur) * w;
+    ctx.strokeStyle = '#e94560';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(cx, 5);
+    ctx.lineTo(cx, y + barH + 15);
+    ctx.stroke();
+
+    // Cursor diamond
+    ctx.fillStyle = '#e94560';
+    ctx.beginPath();
+    ctx.moveTo(cx, y + barH + 20);
+    ctx.lineTo(cx - 5, y + barH + 27);
+    ctx.lineTo(cx, y + barH + 34);
+    ctx.lineTo(cx + 5, y + barH + 27);
+    ctx.closePath();
+    ctx.fill();
+  }
+
+  // Labels
+  ctx.fillStyle = 'rgba(255,255,255,.3)';
+  ctx.font = '10px monospace';
+  for (let t = 0; t <= dur; t += Math.max(1, Math.floor(dur / 8))) {
+    const x = (t / dur) * w;
+    ctx.fillText(fmtTimeShort(t), x, y + barH + 48);
+  }
+}
+
+function fmtTimeShort(s) {
+  const m = Math.floor(s / 60);
+  const sec = Math.floor(s % 60);
+  return `${m}:${String(sec).padStart(2,'0')}`;
+}
+
+// ── Controls ───────────────────────────────────────────────────
+function togglePlay() {
+  if (!audio) return;
+  if (audio.paused) {
+    audio.play();
+  } else {
+    audio.pause();
+  }
+}
+
+function skip(sec) {
+  if (!audio) return;
+  audio.currentTime = Math.max(0, Math.min(audio.duration || 0, audio.currentTime + sec));
+}
+
+function updatePlayBtn() {
+  const btn = document.getElementById('btn-play');
+  btn.textContent = isPlaying ? '⏸ Pause' : '▶ Play';
+  btn.classList.toggle('playing', isPlaying);
+}
+
+// ── Events ─────────────────────────────────────────────────────
+document.getElementById('btn-play').addEventListener('click', togglePlay);
+document.getElementById('btn-skip-back').addEventListener('click', () => skip(-5));
+document.getElementById('btn-speed').addEventListener('click', () => {
+  const speeds = [0.5, 0.75, 1, 1.25, 1.5, 2];
+  const cur = playbackSpeed;
+  const idx = speeds.indexOf(cur);
+  const next = speeds[(idx + 1) % speeds.length];
+  playbackSpeed = next;
+  if (audio) audio.playbackRate = next;
+  document.getElementById('btn-speed').textContent = next + '×';
+});
+
+// Click on progress bar to seek
+document.getElementById('progress-bar-wrap').addEventListener('click', e => {
+  if (!audio) return;
+  const rect = e.currentTarget.getBoundingClientRect();
+  const pct = (e.clientX - rect.left) / rect.width;
+  audio.currentTime = pct * (audio.duration || 0);
+});
+
+// Resize observer for timeline
+const resizeObserver = new ResizeObserver(() => drawTimeline(audio ? audio.currentTime : 0));
+resizeObserver.observe(document.getElementById('timeline'));
+
+// ── Utils ──────────────────────────────────────────────────────
+function escHtml(s) {
+  const d = document.createElement('div');
+  d.textContent = s;
+  return d.innerHTML;
+}
+
+// ── Start ──────────────────────────────────────────────────────
+init();
+</script>
+</body>
+</html>
