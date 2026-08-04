@@ -1,53 +1,102 @@
-<script>
+<!--
+  Language Learning Helper — main component.
+
+  Responsibilities:
+   - Load a zip (audio + annotation JSON) and parse it into `Sentence[]`.
+   - Render the sentence list, timeline and bookmarks.
+   - Show an info popup for the hovered word (lemma / role / translation),
+     revealed progressively with the S / D keyboard shortcuts.
+
+  All domain logic (parsing, audio playback, persistence, small utils) lives in
+  `src/lib/*.ts`; this component wires it together and owns the UI state.
+-->
+<script lang="ts">
   import JSZip from 'jszip';
-  import { onDestroy, onMount, tick } from 'svelte';
+  import { onDestroy, onMount } from 'svelte';
 
-  const AUDIO_EXTS = new Set(['mp3', 'wav', 'm4a', 'ogg', 'webm', 'flac']);
+  import { AudioPlayer } from './lib/audio';
+  import { parseAnnotation } from './lib/parse';
+  import {
+    loadBookmarks,
+    loadStoredPosition,
+    saveBookmarks,
+    savePosition,
+  } from './lib/storage';
+  import { AUDIO_EXTENSIONS } from './lib/types';
+  import { formatTime, isFiniteNumber } from './lib/utils';
+  import type { ActiveWord, Sentence } from './lib/types';
 
-  const HOVER_PLAY_DELAY_MS = 90;
-  const STOP_EARLY_EPSILON_SEC = 0.03;
+  import InfoPopup from './components/InfoPopup.svelte';
+  import Timeline from './components/Timeline.svelte';
+
+  /* -------------------------------------------------------------------------
+   * Configuration constants
+   * ---------------------------------------------------------------------- */
+
+  const HOVER_PLAY_DELAY_MS = 90; // hover must be held this long before word audio plays
   const POPUP_MARGIN = 12;
   const POPUP_GAP = 10;
-  const POPUP_HIDE_DELAY_MS = 180;
+  const POPUP_HIDE_DELAY_MS = 180; // grace period before hiding the popup after mouse leave
+  const DOUBLE_PRESS_WINDOW_MS = 450; // max gap between two S presses to count as "double"
 
+  /* -------------------------------------------------------------------------
+   * State
+   * ---------------------------------------------------------------------- */
+
+  // Loading
   let loading = false;
   let loadError = '';
 
+  // Loaded assets
   let audioUrl = '';
   let audioName = '';
   let jsonName = '';
+  let sessionKey = '';
 
-  let sentences = [];
+  // Parsed data
+  let sentences: Sentence[] = [];
+
+  // Audio / playback display state (updated from native <audio> events)
   let currentTime = 0;
   let duration = 0;
-  let audioEl;
   let isAudioPlaying = false;
-  let stopAt = null;
-  let stopTimer = null;
+  let lastStoredSecond = -1;
 
-  let sessionKey = '';
-  let bookmarks = [];
+  // The audio element (bound via `bind:this`) and its lazy controller
+  let audioEl: HTMLAudioElement | null = null;
+  let player: AudioPlayer | null = null;
 
-  let activeWord = null; // { sentenceIndex, wordIndex, x, y }
-  let activeTranslation = null;
+  // Bookmarks
+  let bookmarks: number[] = [];
 
-  let revealState = {};
+  // Sentence-list scroll / highlight (used when focusing a bookmark)
+  let sentenceRowEls: Array<HTMLElement | null> = [];
+  let flashSentence: number | null = null;
+
+  // Info popup state
+  let activeWord: ActiveWord | null = null;
+  let activeTranslation: number | null = null;
+  // Whether the translation popup should render to the right of its button
+  // (used when there is not enough room to the left).
+  let translationPopRight = false;
+
+  // Word "reveal" level per phrase (0 = hidden, 1 = lemma, 2 = full row)
+  let revealState: Record<string, number> = {};
   let lastSPressAt = 0;
   let lastSPressKey = '';
 
+  // Viewport
   let viewportWidth = 1200;
   let viewportHeight = 800;
-  let lastStoredSecond = -1;
 
-  let hoverPlayTimer = null;
-  let pendingHover = null;
+  // Hover / popup timers
+  let hoverPlayTimer: ReturnType<typeof setTimeout> | null = null;
+  let pendingHover: string | null = null;
+  let hidePopupTimer: ReturnType<typeof setTimeout> | null = null;
 
-  let hidePopupTimer = null;
-  let scrollRaf = null;
-  let scrollRequestToken = 0;
-
-  let infoPopEl;
-  let popupHeight = 320;
+  /* -------------------------------------------------------------------------
+   * Derived popup geometry (reacts to activeWord / viewport)
+   * ---------------------------------------------------------------------- */
 
   $: activeSentence = activeWord ? sentences[activeWord.sentenceIndex] : null;
   $: popupWidth = Math.min(820, viewportWidth * 0.92);
@@ -63,276 +112,45 @@
   $: popupBottom = Math.max(POPUP_MARGIN, Math.min(viewportHeight - POPUP_MARGIN, rawPopupBottom));
   $: infoPopStyle = `left:${popupLeft}px; bottom:${popupBottom}px; max-height:${effectivePopupMaxHeight}px;`;
 
-  function formatTime(sec) {
-    if (!Number.isFinite(sec)) return '--:--';
-    const whole = Math.max(0, Math.floor(sec));
-    const min = Math.floor(whole / 60);
-    const s = whole % 60;
-    return `${String(min).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+  /* -------------------------------------------------------------------------
+   * Audio helpers
+   * ---------------------------------------------------------------------- */
+
+  /** Lazily create (and cache) the audio controller for the bound element. */
+  function audioPlayer(): AudioPlayer | null {
+    if (!audioEl) return null;
+    if (!player || player.element !== audioEl) player = new AudioPlayer(audioEl);
+    return player;
   }
 
-  function normalizeWord(value) {
-    return String(value ?? '')
-      .normalize('NFKD')
-      .replace(/\p{M}/gu, '')
-      .toLowerCase()
-      .replace(/[^\p{L}\p{N}]+/gu, '');
+  /** Stop the current word-segment auto-stop, if any. */
+  function cancelPendingStop() {
+    audioPlayer()?.stopNow();
   }
 
-  function isWordToken(token) {
-    return /[\p{L}\p{N}]/u.test(token);
-  }
+  /* -------------------------------------------------------------------------
+   * Zip loading
+   * ---------------------------------------------------------------------- */
 
-  function tokenizeSentence(text) {
-    return String(text ?? '').match(/(\s+|[\p{L}\p{N}'’-]+|[^\s\p{L}\p{N}'’-]+)/gu) ?? [];
-  }
-
-  function partLemmaTranslation(part) {
-    const ctx = typeof part?.context === 'object' && part.context ? part.context : {};
-    return (
-      part?.lemTrans ??
-      part?.lemmaTranslation ??
-      part?.lemma_translation ??
-      ctx?.lemmaTranslation ??
-      ctx?.lemma_translation ??
-      ''
-    );
-  }
-
-  function expandPartWords(parts) {
-    const expanded = [];
-
-    for (const part of parts ?? []) {
-      const split = String(part?.phrase ?? '').match(/[\p{L}\p{N}'’-]+/gu) ?? [];
-      const phraseWords = split.length ? split : [String(part?.phrase ?? '').trim()].filter(Boolean);
-      const timing = Array.isArray(part?.word_timing) ? part.word_timing : [];
-
-      const firstStart = timing.length ? Number(timing[0]?.start) : null;
-      const lastEnd = timing.length ? Number(timing[timing.length - 1]?.end) : null;
-
-      for (let i = 0; i < phraseWords.length; i += 1) {
-        const word = phraseWords[i];
-        const t = timing[i];
-
-        let start = null;
-        let end = null;
-
-        if (t && Number.isFinite(Number(t.start)) && Number.isFinite(Number(t.end))) {
-          start = Number(t.start);
-          end = Number(t.end);
-        } else if (Number.isFinite(firstStart) && Number.isFinite(lastEnd)) {
-          start = firstStart;
-          end = lastEnd;
-        }
-
-        expanded.push({
-          sourcePhrase: String(part?.phrase ?? ''),
-          text: word,
-          norm: normalizeWord(word),
-          start,
-          end,
-          translation: String(part?.translation ?? ''),
-          role: String(part?.role ?? ''),
-          lemma: String(part?.lemma ?? ''),
-          lemmaTranslation: String(partLemmaTranslation(part) ?? ''),
-        });
-      }
-    }
-
-    return expanded;
-  }
-
-  function matchPartWord(partWords, pointer, targetNorm) {
-    if (!targetNorm || pointer >= partWords.length) return { match: null, pointer };
-
-    if (partWords[pointer]?.norm === targetNorm) {
-      return { match: partWords[pointer], pointer: pointer + 1 };
-    }
-
-    for (let jump = 1; jump <= 3; jump += 1) {
-      const idx = pointer + jump;
-      if (idx < partWords.length && partWords[idx]?.norm === targetNorm) {
-        return { match: partWords[idx], pointer: idx + 1 };
-      }
-    }
-
-    return { match: null, pointer };
-  }
-
-  function buildSentence(rawSentence, sentenceIndex) {
-    const tokens = tokenizeSentence(rawSentence?.sentence ?? '');
-    const partWords = expandPartWords(rawSentence?.parts ?? []);
-
-    let pointer = 0;
-    const words = [];
-    const displayTokens = [];
-
-    for (const token of tokens) {
-      if (!isWordToken(token)) {
-        displayTokens.push({ text: token, isWord: false });
-        continue;
-      }
-
-      const norm = normalizeWord(token);
-      const { match, pointer: nextPointer } = matchPartWord(partWords, pointer, norm);
-      pointer = nextPointer;
-
-      const aligned =
-        !!match && Number.isFinite(match.start) && Number.isFinite(match.end) && match.end > match.start;
-
-      const wordIndex = words.length;
-      words.push({
-        text: token,
-        aligned,
-        start: aligned ? match.start : null,
-        end: aligned ? match.end : null,
-        translation: match?.translation ?? '',
-        role: match?.role ?? '',
-        lemma: match?.lemma ?? '',
-        lemmaTranslation: match?.lemmaTranslation ?? '',
-      });
-
-      displayTokens.push({ text: token, isWord: true, wordIndex });
-    }
-
-    const alignedWords = words.filter((w) => w.aligned);
-    const start = alignedWords.length ? Math.min(...alignedWords.map((w) => w.start)) : null;
-    const end = alignedWords.length ? Math.max(...alignedWords.map((w) => w.end)) : null;
-
-    let lastAlignedWord = -1;
-    for (let i = words.length - 1; i >= 0; i -= 1) {
-      if (words[i].aligned) {
-        lastAlignedWord = i;
-        break;
-      }
-    }
-
-    const trailingStart =
-      lastAlignedWord >= 0 && lastAlignedWord < words.length - 1 ? words[lastAlignedWord].end : null;
-
-    return {
-      index: sentenceIndex,
-      text: String(rawSentence?.sentence ?? ''),
-      translation: String(rawSentence?.translation ?? ''),
-      words,
-      tokens: displayTokens,
-      start,
-      end,
-      trailingStart,
-    };
-  }
-
-  function parseAnnotation(jsonData) {
-    const rawSentences = [];
-
-    const pushOutput = (candidate) => {
-      if (!candidate) return;
-      if (Array.isArray(candidate?.llm?.output)) {
-        for (const s of candidate.llm.output) rawSentences.push(s);
-      } else if (Array.isArray(candidate?.output)) {
-        for (const s of candidate.output) rawSentences.push(s);
-      } else if (candidate?.sentence && Array.isArray(candidate?.parts)) {
-        rawSentences.push(candidate);
-      }
-    };
-
-    if (Array.isArray(jsonData)) {
-      for (const entry of jsonData) pushOutput(entry);
-    } else {
-      pushOutput(jsonData);
-      if (Array.isArray(jsonData?.sentences)) {
-        for (const s of jsonData.sentences) pushOutput(s);
-      }
-    }
-
-    return rawSentences.map((s, idx) => buildSentence(s, idx));
-  }
-
-  function getStorageKey(name) {
-    if (!sessionKey) return '';
-    return `language-helper:${name}:${sessionKey}`;
-  }
-
-  function loadSessionState() {
-    const posKey = getStorageKey('position');
-    const bookmarksKey = getStorageKey('bookmarks');
-
-    if (posKey) {
-      const raw = localStorage.getItem(posKey);
-      const value = Number(raw);
-      if (Number.isFinite(value) && value >= 0 && audioEl) {
-        audioEl.currentTime = value;
-        currentTime = value;
-      }
-    }
-
-    if (bookmarksKey) {
-      const raw = localStorage.getItem(bookmarksKey);
-      try {
-        const parsed = JSON.parse(raw ?? '[]');
-        bookmarks = Array.isArray(parsed)
-          ? [...new Set(parsed.map((v) => Number(v)).filter((v) => Number.isFinite(v) && v >= 0))].sort(
-              (a, b) => a - b,
-            )
-          : [];
-      } catch {
-        bookmarks = [];
-      }
-    }
-  }
-
-  function savePosition() {
-    const posKey = getStorageKey('position');
-    if (!posKey || !audioEl) return;
-    localStorage.setItem(posKey, String(audioEl.currentTime));
-  }
-
-  function saveBookmarks() {
-    const bookmarksKey = getStorageKey('bookmarks');
-    if (!bookmarksKey) return;
-    localStorage.setItem(bookmarksKey, JSON.stringify(bookmarks));
-  }
-
-  function resetLoadedState() {
-    loadError = '';
-    sentences = [];
-    bookmarks = [];
-    revealState = {};
-    activeWord = null;
-    activeTranslation = null;
-    stopAt = null;
-    clearStopTimer();
-    cancelPendingHoverPlay();
-    clearPopupHideTimer();
-    clearScrollRaf();
-    scrollRequestToken += 1;
-    isAudioPlaying = false;
-    currentTime = 0;
-    duration = 0;
-  }
-
-  async function chooseJsonFromZip(files) {
+  /** Pick the first JSON in the zip that parses to at least one sentence. */
+  async function chooseJsonFromZip(files: JSZip.JSZipObject[]) {
     const jsonCandidates = files.filter((f) => f.name.toLowerCase().endsWith('.json'));
     for (const candidate of jsonCandidates) {
       try {
         const txt = await candidate.async('text');
         const parsed = JSON.parse(txt);
-        const sentencesCandidate = parseAnnotation(parsed);
-        if (sentencesCandidate.length > 0) {
-          return {
-            file: candidate,
-            parsed,
-            sentences: sentencesCandidate,
-          };
+        const parsedSentences = parseAnnotation(parsed);
+        if (parsedSentences.length > 0) {
+          return { file: candidate, parsed, sentences: parsedSentences };
         }
       } catch {
-        // try next candidate
+        // Try the next candidate.
       }
     }
     return null;
   }
 
-  async function loadZipFile(zipFile) {
+  async function loadZipFile(zipFile: File) {
     loading = true;
     resetLoadedState();
 
@@ -343,7 +161,7 @@
 
       const audioEntry = files.find((f) => {
         const ext = f.name.split('.').pop()?.toLowerCase() ?? '';
-        return AUDIO_EXTS.has(ext);
+        return AUDIO_EXTENSIONS.has(ext);
       });
 
       if (!audioEntry) {
@@ -372,16 +190,52 @@
     }
   }
 
-  async function onZipChange(event) {
-    const file = event.currentTarget?.files?.[0];
+  async function onZipChange(event: Event) {
+    const file = (event.currentTarget as HTMLInputElement | null)?.files?.[0];
     if (!file) return;
     await loadZipFile(file);
   }
 
+  /** Clear all state that must not survive a new file being loaded. */
+  function resetLoadedState() {
+    loadError = '';
+    sentences = [];
+    bookmarks = [];
+    revealState = {};
+    activeWord = null;
+    activeTranslation = null;
+    translationPopRight = false;
+    flashSentence = null;
+    sentenceRowEls = [];
+    cancelPendingStop();
+    cancelPendingHoverPlay();
+    clearPopupHideTimer();
+    isAudioPlaying = false;
+    currentTime = 0;
+    duration = 0;
+  }
+
+  /* -------------------------------------------------------------------------
+   * Audio element event handlers
+   * ---------------------------------------------------------------------- */
+
   function onAudioMetadata() {
-    duration = Number.isFinite(audioEl?.duration) ? audioEl.duration : 0;
+    const el = audioEl;
+    duration = el && isFiniteNumber(el.duration) ? el.duration : 0;
     lastStoredSecond = -1;
-    loadSessionState();
+    if (el) loadStoredPosition(sessionKey, el);
+  }
+
+  function onAudioTimeUpdate() {
+    if (!audioEl) return;
+    currentTime = audioEl.currentTime;
+    audioPlayer()?.handleTimeUpdate();
+
+    const sec = Math.floor(currentTime);
+    if (sec !== lastStoredSecond) {
+      lastStoredSecond = sec;
+      savePosition(sessionKey, currentTime);
+    }
   }
 
   function onAudioPlay() {
@@ -390,131 +244,86 @@
 
   function onAudioPause() {
     isAudioPlaying = false;
-    stopAt = null;
-    clearStopTimer();
+    cancelPendingStop();
   }
 
   function onAudioEnded() {
     isAudioPlaying = false;
-    stopAt = null;
-    clearStopTimer();
+    cancelPendingStop();
   }
 
   function togglePlayback() {
-    if (!audioEl) return;
-
-    if (audioEl.paused) {
-      stopAt = null;
-      clearStopTimer();
-      audioEl.play().catch(() => {
-        // browser interaction policy might block playback
-      });
-      return;
-    }
-
-    audioEl.pause();
-    stopAt = null;
-    clearStopTimer();
+    audioPlayer()?.togglePlayback();
   }
 
-  function clearStopTimer() {
-    if (!stopTimer) return;
-    clearTimeout(stopTimer);
-    stopTimer = null;
+  function seekTo(value: number) {
+    const p = audioPlayer();
+    if (!p) return;
+    p.seekTo(value);
+    currentTime = p.currentTime;
+    savePosition(sessionKey, p.currentTime);
   }
 
-  function scheduleStop(targetSec) {
-    clearStopTimer();
-    if (!audioEl || !Number.isFinite(targetSec)) return;
-
-    const ms = Math.max(10, (targetSec - audioEl.currentTime) * 1000);
-    stopTimer = setTimeout(() => {
-      if (!audioEl) return;
-      if (audioEl.currentTime >= targetSec - 0.005) {
-        audioEl.pause();
-        stopAt = null;
-        stopTimer = null;
-        return;
-      }
-
-      // Timer callbacks can fire slightly early, keep watching until actual target.
-      scheduleStop(targetSec);
-    }, ms);
-  }
-
-  function onAudioTimeUpdate() {
-    if (!audioEl) return;
-
-    currentTime = audioEl.currentTime;
-
-    if (stopAt !== null && currentTime >= stopAt - 0.005) {
-      audioEl.pause();
-      stopAt = null;
-      clearStopTimer();
-    }
-
-    const sec = Math.floor(currentTime);
-    if (sec !== lastStoredSecond) {
-      lastStoredSecond = sec;
-      savePosition();
-    }
-  }
-
-  function seekTo(value) {
-    if (!audioEl || !Number.isFinite(value)) return;
-    const clamped = Math.max(0, Math.min(duration || value, value));
-    audioEl.currentTime = clamped;
-    currentTime = clamped;
-    stopAt = null;
-    clearStopTimer();
-    savePosition();
-  }
-
-  function playSegment(start, end) {
-    if (!audioEl) return;
-    if (!Number.isFinite(start) || !Number.isFinite(end) || end <= start) return;
-
-    const now = audioEl.currentTime;
-    let playFrom = now;
-
-    if (now > start || start - now > 5) {
-      audioEl.currentTime = start;
-      playFrom = start;
-    }
-
-    const stopTarget = Math.max(playFrom + 0.04, end - STOP_EARLY_EPSILON_SEC);
-    stopAt = stopTarget;
-    scheduleStop(stopTarget);
-
-    audioEl.play().catch(() => {
-      // browser interaction policy might block playback
-    });
-  }
-
-  function trailingSegmentForSentence(sentenceIndex) {
+  /**
+   * Does the sentence have unaligned text that cannot be played by hovering a
+   * word? True when there is (a) trailing text after the last aligned word, or
+   * (b) no aligned words at all (the whole sentence is unaligned).
+   */
+  function sentenceHasTail(sentenceIndex: number) {
     const sentence = sentences[sentenceIndex];
-    if (!sentence || !Number.isFinite(sentence.trailingStart)) return null;
+    if (!sentence) return false;
+    if (isFiniteNumber(sentence.trailingStart)) return true;
+    const hasAlignedWord = sentence.words.some((w) => w.aligned);
+    return !hasAlignedWord && sentence.text.trim().length > 0;
+  }
 
-    let end = duration;
+  /** Start time of the next aligned sentence after `sentenceIndex` (or fallback). */
+  function nextSentenceStart(sentenceIndex: number, fallback: number): number {
     for (let i = sentenceIndex + 1; i < sentences.length; i += 1) {
-      if (Number.isFinite(sentences[i].start)) {
-        end = sentences[i].start;
-        break;
-      }
+      const nextStart = sentences[i].start;
+      if (isFiniteNumber(nextStart)) return nextStart;
     }
-
-    if (!Number.isFinite(end) || end <= sentence.trailingStart) {
-      end = sentence.trailingStart + 2;
-    }
-
-    return { start: sentence.trailingStart, end };
+    return fallback;
   }
 
-  function playSentenceTail(sentenceIndex) {
-    const seg = trailingSegmentForSentence(sentenceIndex);
+  /** Audio end time of the nearest aligned sentence before `sentenceIndex` (or 0). */
+  function previousSentenceEnd(sentenceIndex: number): number {
+    for (let i = sentenceIndex - 1; i >= 0; i -= 1) {
+      const s = sentences[i];
+      if (isFiniteNumber(s.end)) return s.end;
+      if (isFiniteNumber(s.trailingStart)) return s.trailingStart;
+    }
+    return 0;
+  }
+
+  /**
+   * Find the audio span covering a sentence's unaligned "read to end" section.
+   * For a sentence with aligned words this is the trailing tail; for an entirely
+   * unaligned sentence it is the gap between the surrounding aligned audio.
+   */
+  function sentenceTailSegment(sentenceIndex: number): { start: number; end: number } | null {
+    const sentence = sentences[sentenceIndex];
+    if (!sentence) return null;
+
+    if (isFiniteNumber(sentence.trailingStart)) {
+      const end = nextSentenceStart(sentenceIndex, duration);
+      return { start: sentence.trailingStart, end: Math.max(end, sentence.trailingStart + 0.2) };
+    }
+
+    const start = previousSentenceEnd(sentenceIndex);
+    const end = nextSentenceStart(sentenceIndex, duration);
+    return { start, end: Math.max(end, start + 0.2) };
+  }
+
+  function playSentenceTail(sentenceIndex: number) {
+    const seg = sentenceTailSegment(sentenceIndex);
     if (!seg) return;
-    playSegment(seg.start, seg.end);
+    audioPlayer()?.playSegment(seg.start, seg.end);
   }
+
+  /* -------------------------------------------------------------------------
+   * Hover / popup timers
+   * ---------------------------------------------------------------------- */
 
   function cancelPendingHoverPlay() {
     pendingHover = null;
@@ -530,33 +339,25 @@
     hidePopupTimer = null;
   }
 
-  function clearScrollRaf() {
-    if (scrollRaf === null) return;
-    cancelAnimationFrame(scrollRaf);
-    scrollRaf = null;
-  }
-
   function hideWordPopup() {
     cancelPendingHoverPlay();
     clearPopupHideTimer();
-    clearScrollRaf();
-    scrollRequestToken += 1;
     activeWord = null;
   }
 
+  /** Hide the popup shortly after the mouse leaves a word (grace period). */
   function requestHideWordPopup() {
     cancelPendingHoverPlay();
     clearPopupHideTimer();
 
     hidePopupTimer = setTimeout(() => {
       hidePopupTimer = null;
-      clearScrollRaf();
-      scrollRequestToken += 1;
       activeWord = null;
     }, POPUP_HIDE_DELAY_MS);
   }
 
-  function scheduleHoverPlay(sentenceIndex, wordIndex) {
+  /** Queue playback of a word's aligned segment, but only if the hover holds. */
+  function scheduleHoverPlay(sentenceIndex: number, wordIndex: number) {
     const sentence = sentences[sentenceIndex];
     const word = sentence?.words?.[wordIndex];
     if (!word || !word.aligned) return;
@@ -569,33 +370,13 @@
 
     hoverPlayTimer = setTimeout(() => {
       if (pendingHover !== `${sentenceIndex}:${wordIndex}`) return;
-      playSegment(word.start, word.end);
+      audioPlayer()?.playSegment(word.start!, word.end!);
       hoverPlayTimer = null;
     }, HOVER_PLAY_DELAY_MS);
   }
 
-  async function centerActiveWordInInfoTable() {
-    if (!activeWord) return;
-
-    const token = ++scrollRequestToken;
-    await tick();
-    if (!activeWord || !infoPopEl || token !== scrollRequestToken) return;
-
-    popupHeight = infoPopEl.offsetHeight || popupHeight;
-
-    // Rows after the active word are truncated; scrolling to end pins current row to the anchor.
-    infoPopEl.scrollTop = infoPopEl.scrollHeight;
-
-    clearScrollRaf();
-    scrollRaf = requestAnimationFrame(() => {
-      if (!activeWord || !infoPopEl || token !== scrollRequestToken) return;
-      infoPopEl.scrollTop = infoPopEl.scrollHeight;
-      scrollRaf = null;
-    });
-  }
-
-  function hoverWord(sentenceIndex, wordIndex, event) {
-    if (event?.buttons === 1) return;
+  function hoverWord(sentenceIndex: number, wordIndex: number, event: MouseEvent) {
+    if (event.buttons === 1) return;
     if (window.getSelection()?.type === 'Range') return;
 
     const sentence = sentences[sentenceIndex];
@@ -607,18 +388,11 @@
 
     clearPopupHideTimer();
 
-    const rect = event.currentTarget.getBoundingClientRect();
+    const rect = (event.currentTarget as HTMLElement).getBoundingClientRect();
     const x = rect.left + rect.width / 2;
     const y = rect.top;
 
-    activeWord = {
-      sentenceIndex,
-      wordIndex,
-      x,
-      y,
-    };
-
-    centerActiveWordInInfoTable();
+    activeWord = { sentenceIndex, wordIndex, x, y };
 
     if (word.aligned) {
       scheduleHoverPlay(sentenceIndex, wordIndex);
@@ -627,7 +401,7 @@
     }
   }
 
-  function clearSentenceHover(sentenceIndex) {
+  function clearSentenceHover(sentenceIndex: number) {
     cancelPendingHoverPlay();
     requestHideWordPopup();
     if (activeTranslation === sentenceIndex) {
@@ -635,31 +409,32 @@
     }
   }
 
-  function wordRevealKey(sentenceIndex, wordIndex) {
-    return `${sentenceIndex}:${wordIndex}`;
+  /* -------------------------------------------------------------------------
+   * Word reveal (S / D keyboard interaction)
+   * ---------------------------------------------------------------------- */
+
+  function phraseRevealKey(sentenceIndex: number, phraseIndex: number) {
+    return `${sentenceIndex}:${phraseIndex}`;
   }
 
-  function revealLevel(sentenceIndex, wordIndex, _tick) {
-    return revealState[wordRevealKey(sentenceIndex, wordIndex)] ?? 0;
+  function revealLevel(sentenceIndex: number, phraseIndex: number, state: Record<string, number>) {
+    return state[phraseRevealKey(sentenceIndex, phraseIndex)] ?? 0;
   }
 
-  function setRevealLevel(sentenceIndex, wordIndex, level) {
-    const key = wordRevealKey(sentenceIndex, wordIndex);
+  function setRevealLevel(sentenceIndex: number, phraseIndex: number, level: number) {
+    const key = phraseRevealKey(sentenceIndex, phraseIndex);
     const current = revealState[key] ?? 0;
-    revealState = {
-      ...revealState,
-      [key]: Math.max(current, level),
-    };
+    revealState = { ...revealState, [key]: Math.max(current, level) };
   }
 
   function repeatCurrentWord() {
     if (!activeWord || !activeSentence) return;
     const word = activeSentence.words[activeWord.wordIndex];
     if (!word?.aligned) return;
-    playSegment(word.start, word.end);
+    audioPlayer()?.playSegment(word.start!, word.end!);
   }
 
-  function onKeyDown(event) {
+  function onKeyDown(event: KeyboardEvent) {
     const key = event.key.toLowerCase();
     if (key !== 's' && key !== 'd') return;
     if (!activeWord || !activeSentence) return;
@@ -675,35 +450,56 @@
     const sentenceIndex = activeWord.sentenceIndex;
     const wordIndex = activeWord.wordIndex;
     const word = activeSentence.words[wordIndex];
-
     if (!word) return;
 
-    const revealKey = wordRevealKey(sentenceIndex, wordIndex);
+    const revealKey = phraseRevealKey(sentenceIndex, word.phraseIndex);
     const now = Date.now();
-    const isDouble = lastSPressKey === revealKey && now - lastSPressAt < 450;
+    const isDouble = lastSPressKey === revealKey && now - lastSPressAt < DOUBLE_PRESS_WINDOW_MS;
 
     const missingLemmaInfo = !word.lemma || !word.lemmaTranslation;
 
     if (isDouble || missingLemmaInfo) {
-      setRevealLevel(sentenceIndex, wordIndex, 2);
+      setRevealLevel(sentenceIndex, word.phraseIndex, 2);
     } else {
-      setRevealLevel(sentenceIndex, wordIndex, 1);
+      setRevealLevel(sentenceIndex, word.phraseIndex, 1);
     }
 
     lastSPressAt = now;
     lastSPressKey = revealKey;
-    centerActiveWordInInfoTable();
   }
 
-  function wordClass(sentenceIndex, wordIndex, word, _tick) {
-    const level = revealLevel(sentenceIndex, wordIndex, _tick);
-    const isActive =
-      activeWord?.sentenceIndex === sentenceIndex && activeWord?.wordIndex === wordIndex;
+  /* -------------------------------------------------------------------------
+   * Word / phrase CSS classes
+   * ---------------------------------------------------------------------- */
 
+  // NOTE: these helpers take `reveal` / `active` explicitly rather than reading
+  // the component state directly. In legacy Svelte, a template expression only
+  // re-runs when a variable it references *syntactically* changes; reads inside
+  // a helper function are not tracked. Passing the state in from the template
+  // makes the word highlighting update immediately on reveal.
+
+  function baseWordClass(
+    sentenceIndex: number,
+    wordIndex: number,
+    word: Sentence['words'][number],
+    active: ActiveWord | null,
+  ) {
+    const isActive = active?.sentenceIndex === sentenceIndex && active?.wordIndex === wordIndex;
+    return ['word', word.aligned ? 'aligned' : 'unaligned', isActive ? 'active' : '']
+      .filter(Boolean)
+      .join(' ');
+  }
+
+  function wordClass(
+    sentenceIndex: number,
+    wordIndex: number,
+    word: Sentence['words'][number],
+    reveal: Record<string, number>,
+    active: ActiveWord | null,
+  ) {
+    const level = revealLevel(sentenceIndex, word.phraseIndex, reveal);
     return [
-      'word',
-      word.aligned ? 'aligned' : 'unaligned',
-      isActive ? 'active' : '',
+      baseWordClass(sentenceIndex, wordIndex, word, active),
       level === 1 ? 'revealed-orange' : '',
       level >= 2 ? 'revealed-red' : '',
     ]
@@ -711,26 +507,82 @@
       .join(' ');
   }
 
+  function phraseClass(
+    sentenceIndex: number,
+    phraseIndex: number,
+    reveal: Record<string, number>,
+  ) {
+    const level = revealLevel(sentenceIndex, phraseIndex, reveal);
+    return ['phrase', level === 1 ? 'revealed-orange' : '', level >= 2 ? 'revealed-red' : '']
+      .filter(Boolean)
+      .join(' ');
+  }
+
+  /* -------------------------------------------------------------------------
+   * Bookmarks & timeline
+   * ---------------------------------------------------------------------- */
+
   function addBookmark() {
-    if (!audioEl) return;
-    const t = Number(audioEl.currentTime.toFixed(2));
+    const p = audioPlayer();
+    if (!p) return;
+    const t = Number(p.currentTime.toFixed(2));
     bookmarks = [...new Set([...bookmarks, t])].sort((a, b) => a - b);
-    saveBookmarks();
+    saveBookmarks(sessionKey, bookmarks);
   }
 
-  function removeBookmark(t) {
+  function removeBookmark(t: number) {
     bookmarks = bookmarks.filter((b) => b !== t);
-    saveBookmarks();
+    saveBookmarks(sessionKey, bookmarks);
   }
 
-  function jumpToSentence(sentence) {
+  /** Bookmark a specific sentence by adding its start time. */
+  function addSentenceBookmark(sentence: Sentence) {
+    if (!isFiniteNumber(sentence.start)) return;
+    const t = Number(sentence.start.toFixed(2));
+    bookmarks = [...new Set([...bookmarks, t])].sort((a, b) => a - b);
+    saveBookmarks(sessionKey, bookmarks);
+  }
+
+  /** Find the sentence whose aligned span contains `t` (or the closest one before it). */
+  function sentenceForTime(t: number): number {
+    let best = -1;
+    for (let i = 0; i < sentences.length; i += 1) {
+      const s = sentences[i];
+      if (isFiniteNumber(s.start) && isFiniteNumber(s.end) && t >= s.start && t <= s.end) return i;
+      if (isFiniteNumber(s.start) && s.start <= t) best = i;
+    }
+    return best;
+  }
+
+  /** Scroll a sentence row into view and highlight it briefly. */
+  function focusSentence(index: number) {
+    if (index < 0 || index >= sentences.length) return;
+    sentenceRowEls[index]?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    // Toggle the highlight class so re-clicking the same bookmark replays the animation.
+    flashSentence = null;
+    requestAnimationFrame(() => {
+      flashSentence = index;
+    });
+  }
+
+  /** Seek to a bookmark time and scroll to / highlight the sentence at that location. */
+  function focusBookmark(t: number) {
+    seekTo(t);
+    focusSentence(sentenceForTime(t));
+  }
+
+  function jumpToSentence(sentence: Sentence) {
     if (!Number.isFinite(sentence?.start)) return;
-    seekTo(sentence.start);
+    seekTo(sentence.start!);
   }
 
-  function toggleTranslation(sentenceIndex, show) {
+  function toggleTranslation(sentenceIndex: number, show: boolean) {
     activeTranslation = show ? sentenceIndex : null;
   }
+
+  /* -------------------------------------------------------------------------
+   * Lifecycle
+   * ---------------------------------------------------------------------- */
 
   onMount(() => {
     viewportWidth = window.innerWidth;
@@ -739,12 +591,6 @@
     const onResize = () => {
       viewportWidth = window.innerWidth;
       viewportHeight = window.innerHeight;
-      if (infoPopEl) {
-        popupHeight = infoPopEl.offsetHeight || popupHeight;
-      }
-      if (activeWord) {
-        centerActiveWordInInfoTable();
-      }
     };
 
     window.addEventListener('keydown', onKeyDown);
@@ -759,8 +605,7 @@
   onDestroy(() => {
     cancelPendingHoverPlay();
     clearPopupHideTimer();
-    clearScrollRaf();
-    clearStopTimer();
+    cancelPendingStop();
     if (audioUrl) URL.revokeObjectURL(audioUrl);
   });
 </script>
@@ -782,73 +627,62 @@
   </section>
 
   {#if sentences.length > 0}
-    <section class="timeline card">
-      <div class="timeline-head">
-        <span class="timeline-time">{formatTime(currentTime)} / {formatTime(duration)}</span>
-        <div class="timeline-actions">
-          <button type="button" class="playback-btn" class:playing={isAudioPlaying} on:click={togglePlayback}>
-            <span class="playback-icon">⏯</span>
-            <span class="playback-label">Play/Pause</span>
-          </button>
-          <button type="button" class="bookmark-add" on:click={addBookmark}>+ bookmark</button>
-        </div>
-      </div>
-
-      <input
-        class="seek"
-        type="range"
-        min="0"
-        max={duration || 0}
-        step="0.01"
-        value={currentTime}
-        on:input={(event) => seekTo(Number(event.currentTarget.value))}
-      />
-
-      <div class="marker-lane">
-        {#each sentences as sentence}
-          {#if Number.isFinite(sentence.start) && duration > 0}
-            <button
-              class="marker sentence-marker"
-              style={`left:${(sentence.start / duration) * 100}%`}
-              title={`Sentence ${sentence.index + 1} (${formatTime(sentence.start)})`}
-              on:click={() => jumpToSentence(sentence)}
-            ></button>
-          {/if}
-        {/each}
-
-        {#each bookmarks as bookmark}
-          {#if duration > 0}
-            <button
-              class="marker bookmark-marker"
-              style={`left:${(bookmark / duration) * 100}%`}
-              title={`Bookmark ${formatTime(bookmark)}`}
-              on:click={() => seekTo(bookmark)}
-            ></button>
-          {/if}
-        {/each}
-      </div>
-
-      {#if bookmarks.length > 0}
-        <div class="bookmark-list">
-          {#each bookmarks as bookmark}
-            <span class="bookmark-chip">
-              <button on:click={() => seekTo(bookmark)}>{formatTime(bookmark)}</button>
-              <button class="remove" on:click={() => removeBookmark(bookmark)}>×</button>
-            </span>
-          {/each}
-        </div>
-      {/if}
-    </section>
+    <Timeline
+      {currentTime}
+      {duration}
+      {isAudioPlaying}
+      {sentences}
+      {bookmarks}
+      onTogglePlayback={togglePlayback}
+      onSeek={seekTo}
+      onAddBookmark={addBookmark}
+      onRemoveBookmark={removeBookmark}
+      onJumpToSentence={jumpToSentence}
+      onBookmarkFocus={focusBookmark}
+    />
 
     <section class="sentence-list card">
       {#each sentences as sentence, sIdx}
-        <article class="sentence-row" on:mouseleave={() => clearSentenceHover(sIdx)}>
+        <article
+          class="sentence-row"
+          class:flash={flashSentence === sIdx}
+          on:mouseleave={() => clearSentenceHover(sIdx)}
+          on:animationend={() => (flashSentence = null)}
+          bind:this={sentenceRowEls[sIdx]}
+        >
           <div class="meta-col">
             <div>#{sIdx + 1}</div>
+            {#if isFiniteNumber(sentence.start)}
+              {@const start = sentence.start}
+              {@const bookmarked = bookmarks.includes(Number(start.toFixed(2)))}
+              <button
+                type="button"
+                class="row-bookmark"
+                class:bookmarked={bookmarked}
+                title={bookmarked ? 'Remove bookmark for this sentence' : 'Bookmark this sentence'}
+                aria-label={bookmarked ? 'Remove bookmark for this sentence' : 'Bookmark this sentence'}
+                on:click={() =>
+                  bookmarked ? removeBookmark(Number(start.toFixed(2))) : addSentenceBookmark(sentence)}
+              >
+                <svg
+                  viewBox="0 0 24 24"
+                  width="14"
+                  height="14"
+                  fill={bookmarked ? 'currentColor' : 'none'}
+                  stroke="currentColor"
+                  stroke-width="2"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                  aria-hidden="true"
+                >
+                  <path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z" />
+                </svg>
+              </button>
+            {/if}
             <div class="timing">
-              {#if Number.isFinite(sentence.start)}
+              {#if isFiniteNumber(sentence.start)}
                 {formatTime(sentence.start)}
-                {#if Number.isFinite(sentence.end)}–{formatTime(sentence.end)}{/if}
+                {#if isFiniteNumber(sentence.end)}–{formatTime(sentence.end)}{/if}
               {:else}
                 --
               {/if}
@@ -856,23 +690,40 @@
           </div>
 
           <div class="text-col">
-            {#each sentence.tokens as token}
-              {#if token.isWord}
+            {#each sentence.displayGroups as group}
+              {#if group.kind === 'plain'}
+                <!-- svelte-ignore a11y_no_static_element_interactions -->
+                <span class="token" on:mouseenter={requestHideWordPopup}>{group.text}</span>
+              {:else if group.kind === 'word'}
+                {@const gw = sentence.words[group.wordIndex]}
                 <!-- svelte-ignore a11y_no_static_element_interactions -->
                 <span
-                  class={wordClass(sIdx, token.wordIndex, sentence.words[token.wordIndex], revealState)}
-                  on:mouseenter={(event) => hoverWord(sIdx, token.wordIndex, event)}
-                >{token.text}</span>
+                  class={wordClass(sIdx, group.wordIndex, gw, revealState, activeWord)}
+                  on:mouseenter={(event) => hoverWord(sIdx, group.wordIndex, event)}
+                >{gw.text}</span>
               {:else}
-                <!-- svelte-ignore a11y_no_static_element_interactions -->
-                <span class="token" on:mouseenter={requestHideWordPopup}>{token.text}</span>
+                <span class={phraseClass(sIdx, group.phraseIndex, revealState)} data-phrase={group.phraseIndex}>
+                  {#each group.spans as span}
+                    {#if span.t === 'text'}
+                      <!-- svelte-ignore a11y_no_static_element_interactions -->
+                      <span class="token" on:mouseenter={requestHideWordPopup}>{span.text}</span>
+                    {:else}
+                      {@const pw = sentence.words[span.wordIndex]}
+                      <!-- svelte-ignore a11y_no_static_element_interactions -->
+                      <span
+                        class={baseWordClass(sIdx, span.wordIndex, pw, activeWord)}
+                        on:mouseenter={(event) => hoverWord(sIdx, span.wordIndex, event)}
+                      >{pw.text}</span>
+                    {/if}
+                  {/each}
+                </span>
               {/if}
             {/each}
 
-            {#if Number.isFinite(sentence.trailingStart)}
+            {#if sentenceHasTail(sIdx)}
               <button
                 class="tail-btn"
-                title="Play trailing unaligned section"
+                title="Play unaligned section (read to end)"
                 on:mouseenter={() => {
                   hideWordPopup();
                   playSentenceTail(sIdx);
@@ -882,11 +733,15 @@
               </button>
             {/if}
 
-            <span class="translation-inline">
+            <span class="translation-inline" class:pop-right={translationPopRight}>
               <button
                 class="translation-btn"
-                on:mouseenter={() => {
+                on:mouseenter={(event) => {
                   hideWordPopup();
+                  // Flip the popup to the right if it would clip off the left edge.
+                  const rect = (event.currentTarget as HTMLElement).getBoundingClientRect();
+                  const popupWidth = Math.min(460, viewportWidth * 0.58);
+                  translationPopRight = rect.left < popupWidth + POPUP_MARGIN;
                   toggleTranslation(sIdx, true);
                 }}
                 on:mouseleave={() => toggleTranslation(sIdx, false)}
@@ -905,34 +760,7 @@
       {/each}
     </section>
 
-    {#if activeWord && activeSentence}
-      <aside class="info-pop" bind:this={infoPopEl} style={infoPopStyle}>
-        <div class="info-title">Press <b>S</b> to reveal lemma info (double-press for full row). Press <b>D</b> to repeat current word.</div>
-        <table>
-          <thead>
-            <tr>
-              <th>word</th>
-              <th>lemma</th>
-              <th>lemmaTranslation</th>
-              <th>role</th>
-              <th>translation</th>
-            </tr>
-          </thead>
-          <tbody>
-            {#each activeSentence.words.slice(0, activeWord.wordIndex + 1) as row, rowIdx}
-              {@const level = revealLevel(activeWord.sentenceIndex, rowIdx, revealState)}
-              <tr class:current={rowIdx === activeWord.wordIndex} data-row={rowIdx}>
-                <td>{row.text}</td>
-                <td>{level >= 1 ? row.lemma || '—' : '•'}</td>
-                <td>{level >= 1 ? row.lemmaTranslation || '—' : '•'}</td>
-                <td>{level >= 2 ? row.role || '—' : '•'}</td>
-                <td>{level >= 2 ? row.translation || '—' : '•'}</td>
-              </tr>
-            {/each}
-          </tbody>
-        </table>
-      </aside>
-    {/if}
+    <InfoPopup {activeSentence} {activeWord} {revealState} infoPopStyle={infoPopStyle} />
   {/if}
 
   <audio
@@ -946,353 +774,3 @@
   ></audio>
 </main>
 
-<style>
-  :global(body) {
-    margin: 0;
-    font-family: Inter, system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
-    background: #f6f6f8;
-    color: #1a1a1a;
-  }
-
-  .app {
-    padding: 14px;
-    display: grid;
-    gap: 12px;
-  }
-
-  .card {
-    background: #fff;
-    border: 1px solid #e5e7eb;
-    border-radius: 12px;
-    padding: 12px;
-  }
-
-  .loader h1 {
-    margin: 0 0 8px;
-    font-size: 1.25rem;
-  }
-
-  .loader p {
-    margin: 0 0 10px;
-  }
-
-  .hint {
-    color: #6b7280;
-    font-size: 0.9rem;
-  }
-
-  .error {
-    color: #b91c1c;
-    font-size: 0.9rem;
-  }
-
-  .timeline {
-    position: sticky;
-    top: 0;
-    z-index: 4;
-  }
-
-  .timeline-head {
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    margin-bottom: 6px;
-    color: #4b5563;
-    font-size: 0.9rem;
-  }
-
-  .seek {
-    width: 100%;
-    margin: 0;
-  }
-
-  .marker-lane {
-    position: relative;
-    height: 12px;
-    margin-top: 4px;
-    border-radius: 999px;
-    background: #f3f4f6;
-    overflow: hidden;
-  }
-
-  .marker {
-    position: absolute;
-    top: 0;
-    width: 6px;
-    height: 100%;
-    border: 0;
-    transform: translateX(-50%);
-    cursor: pointer;
-  }
-
-  .sentence-marker {
-    background: #9ca3af;
-  }
-
-  .bookmark-marker {
-    background: #f59e0b;
-  }
-
-  .timeline-time {
-    font-variant-numeric: tabular-nums;
-  }
-
-  .timeline-actions {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-  }
-
-  .playback-btn,
-  .bookmark-add {
-    border: 1px solid #d1d5db;
-    background: #fff;
-    border-radius: 8px;
-    padding: 2px 8px;
-    cursor: pointer;
-  }
-
-  .playback-btn {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    gap: 6px;
-    width: 124px;
-  }
-
-  .playback-btn.playing {
-    background: #eff6ff;
-    border-color: #93c5fd;
-  }
-
-  .playback-icon {
-    width: 1.2em;
-    text-align: center;
-    display: inline-block;
-  }
-
-  .playback-label {
-    text-align: left;
-  }
-
-  .bookmark-list {
-    display: flex;
-    gap: 6px;
-    margin-top: 8px;
-    flex-wrap: wrap;
-  }
-
-  .bookmark-chip {
-    display: inline-flex;
-    border: 1px solid #d1d5db;
-    border-radius: 999px;
-    overflow: hidden;
-    background: #fff;
-  }
-
-  .bookmark-chip button {
-    border: 0;
-    background: transparent;
-    padding: 3px 8px;
-    cursor: pointer;
-  }
-
-  .bookmark-chip .remove {
-    color: #b91c1c;
-    border-left: 1px solid #e5e7eb;
-  }
-
-  .sentence-list {
-    min-height: 60vh;
-  }
-
-  .sentence-row {
-    display: grid;
-    grid-template-columns: 88px 1fr;
-    gap: 10px;
-    align-items: start;
-    padding: 10px 0;
-    border-bottom: 1px solid #f1f5f9;
-  }
-
-  .sentence-row:last-child {
-    border-bottom: 0;
-  }
-
-  .meta-col {
-    font-size: 0.75rem;
-    color: #9ca3af;
-    line-height: 1.45;
-  }
-
-  .timing {
-    margin-top: 4px;
-  }
-
-  .text-col {
-    font-size: 2rem;
-    line-height: 1.9;
-    word-break: break-word;
-  }
-
-  .token {
-    color: inherit;
-    user-select: text;
-  }
-
-  .word {
-    border-radius: 6px;
-    transition: background-color 120ms ease;
-    font: inherit;
-    border: 0;
-    background: transparent;
-    color: inherit;
-    padding: 0;
-    user-select: text;
-  }
-
-  .word.aligned {
-    cursor: pointer;
-  }
-
-  .word.unaligned {
-    color: #9ca3af;
-    cursor: default;
-  }
-
-  .word.active {
-    background: #dbeafe;
-  }
-
-  .word.revealed-orange {
-    background: rgba(251, 146, 60, 0.18);
-  }
-
-  .word.revealed-red {
-    background: rgba(239, 68, 68, 0.18);
-  }
-
-  .tail-btn {
-    margin-left: 8px;
-    border: 1px solid #d1d5db;
-    background: #fff;
-    color: #6b7280;
-    border-radius: 7px;
-    cursor: pointer;
-    font-size: 0.75rem;
-    vertical-align: middle;
-  }
-
-  .translation-inline {
-    position: relative;
-    display: inline-flex;
-    align-items: center;
-    margin-left: 8px;
-    vertical-align: middle;
-  }
-
-  .translation-btn {
-    border: 1px solid #d1d5db;
-    color: #6b7280;
-    background: #fff;
-    border-radius: 999px;
-    width: 28px;
-    height: 28px;
-    cursor: pointer;
-    font-size: 0.8rem;
-  }
-
-  .translation-pop {
-    position: absolute;
-    right: calc(100% + 10px);
-    top: 50%;
-    transform: translateY(-50%);
-    width: min(460px, 58vw);
-    background: #0f172a;
-    color: #f8fafc;
-    border: 1px solid rgba(148, 163, 184, 0.45);
-    border-radius: 12px;
-    padding: 12px 14px;
-    box-shadow: 0 10px 25px rgba(0, 0, 0, 0.25);
-    line-height: 1.45;
-    z-index: 6;
-  }
-
-  .translation-pop-label {
-    font-size: 0.72rem;
-    letter-spacing: 0.08em;
-    text-transform: uppercase;
-    color: #93c5fd;
-    margin-bottom: 6px;
-  }
-
-  .translation-pop-text {
-    font-size: 1.08rem;
-    line-height: 1.55;
-    font-weight: 500;
-  }
-
-  .info-pop {
-    position: fixed;
-    width: min(820px, 92vw);
-    max-height: min(360px, 58vh);
-    overflow: auto;
-    border: 1px solid #d1d5db;
-    border-radius: 10px;
-    background: #ffffff;
-    box-shadow: 0 10px 30px rgba(0, 0, 0, 0.18);
-    z-index: 10;
-    padding: 8px;
-  }
-
-  .info-title {
-    font-size: 0.75rem;
-    color: #4b5563;
-    margin-bottom: 6px;
-  }
-
-  table {
-    width: 100%;
-    border-collapse: collapse;
-    font-size: 0.8rem;
-  }
-
-  th,
-  td {
-    border-bottom: 1px solid #f1f5f9;
-    padding: 4px 6px;
-    text-align: left;
-    vertical-align: top;
-  }
-
-  th {
-    color: #6b7280;
-    font-weight: 600;
-    background: #f8fafc;
-    position: sticky;
-    top: 0;
-  }
-
-  tr.current td {
-    background: #eff6ff;
-  }
-
-  @media (max-width: 900px) {
-    .sentence-row {
-      grid-template-columns: 60px 1fr;
-    }
-
-    .text-col {
-      font-size: 1.45rem;
-      line-height: 1.75;
-    }
-
-    .translation-pop {
-      width: min(320px, 80vw);
-    }
-
-    .translation-pop-text {
-      font-size: 0.98rem;
-    }
-  }
-</style>
