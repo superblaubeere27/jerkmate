@@ -22,6 +22,7 @@
     saveBookmarks,
     savePosition,
   } from './lib/storage';
+  import { getStoredTheme, nextTheme, setTheme, type Theme } from './lib/theme';
   import { AUDIO_EXTENSIONS } from './lib/types';
   import { formatTime, isFiniteNumber } from './lib/utils';
   import type { ActiveWord, Sentence } from './lib/types';
@@ -72,6 +73,9 @@
   // Sentence-list scroll / highlight (used when focusing a bookmark)
   let sentenceRowEls: Array<HTMLElement | null> = [];
   let flashSentence: number | null = null;
+  // Sentence currently targeted by the seek bar (so dragging only re-focuses
+  // when the playhead crosses into a different sentence).
+  let lastSeekSentence = -1;
 
   // Info popup state
   let activeWord: ActiveWord | null = null;
@@ -88,6 +92,14 @@
   // Viewport
   let viewportWidth = 1200;
   let viewportHeight = 800;
+
+  // Theme preference ('light' | 'dark' | 'system'), persisted in localStorage.
+  let theme: Theme = getStoredTheme();
+
+  function cycleTheme() {
+    theme = nextTheme(theme);
+    setTheme(theme);
+  }
 
   // Hover / popup timers
   let hoverPlayTimer: ReturnType<typeof setTimeout> | null = null;
@@ -181,7 +193,8 @@
       sessionKey = `${audioName}::${jsonName}`;
 
       sentences = jsonChoice.sentences;
-      bookmarks = [];
+      // Restore bookmarks saved for this exact file pair.
+      bookmarks = loadBookmarks(sessionKey);
       revealState = {};
     } catch (err) {
       loadError = err instanceof Error ? err.message : 'Failed to load zip file.';
@@ -206,6 +219,7 @@
     activeTranslation = null;
     translationPopRight = false;
     flashSentence = null;
+    lastSeekSentence = -1;
     sentenceRowEls = [];
     cancelPendingStop();
     cancelPendingHoverPlay();
@@ -571,9 +585,19 @@
     focusSentence(sentenceForTime(t));
   }
 
-  function jumpToSentence(sentence: Sentence) {
-    if (!Number.isFinite(sentence?.start)) return;
-    seekTo(sentence.start!);
+  /**
+   * Handle a seek from the timeline (seek bar). Like clicking a bookmark, this
+   * also scrolls to and highlights the sentence at the target time. Dragging is
+   * deduplicated so we only re-focus when the playhead crosses into a different
+   * sentence.
+   */
+  function handleSeek(value: number) {
+    seekTo(value);
+    const idx = sentenceForTime(value);
+    if (idx !== lastSeekSentence) {
+      lastSeekSentence = idx;
+      focusSentence(idx);
+    }
   }
 
   function toggleTranslation(sentenceIndex: number, show: boolean) {
@@ -611,18 +635,62 @@
 </script>
 
 <main class="app">
-  <section class="loader card">
-    <h1>Language Learning Helper</h1>
-    <p>Open one zip file containing an audio file and the annotation JSON.</p>
-    <input type="file" accept=".zip" on:change={onZipChange} />
+  <section class="loader card" class:hero={sentences.length === 0}>
+    {#if sentences.length === 0}
+      <h1 class="brand">Жеркмэйт</h1>
+    {:else}
+      <div class="appbar-brand">Жеркмэйт</div>
+    {/if}
+
+    <label class="dropzone" class:hero-drop={sentences.length === 0}>
+      <input type="file" accept=".zip" on:change={onZipChange} />
+      {#if sentences.length === 0}
+        <span class="dropzone-icon">
+          <svg
+            viewBox="0 0 24 24"
+            width="22"
+            height="22"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="2"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+            aria-hidden="true"
+          >
+            <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+            <path d="M7 8l5-5 5 5" />
+            <path d="M12 3v12" />
+          </svg>
+        </span>
+        <span class="dropzone-title">Open your zip file</span>
+        <span class="dropzone-sub">Audio + annotation JSON</span>
+      {:else}
+        <span class="dropzone-inline">
+          <svg
+            viewBox="0 0 24 24"
+            width="16"
+            height="16"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="2"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+            aria-hidden="true"
+          >
+            <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+            <path d="M7 8l5-5 5 5" />
+            <path d="M12 3v12" />
+          </svg>
+          Open a different zip
+        </span>
+      {/if}
+    </label>
+
     {#if loading}
       <p class="hint">Loading zip…</p>
     {/if}
     {#if loadError}
       <p class="error">{loadError}</p>
-    {/if}
-    {#if audioName && jsonName}
-      <p class="hint">Loaded: <b>{audioName}</b> + <b>{jsonName}</b></p>
     {/if}
   </section>
 
@@ -633,11 +701,12 @@
       {isAudioPlaying}
       {sentences}
       {bookmarks}
+      {theme}
+      onCycleTheme={cycleTheme}
       onTogglePlayback={togglePlayback}
-      onSeek={seekTo}
+      onSeek={handleSeek}
       onAddBookmark={addBookmark}
       onRemoveBookmark={removeBookmark}
-      onJumpToSentence={jumpToSentence}
       onBookmarkFocus={focusBookmark}
     />
 
@@ -724,18 +793,30 @@
               <button
                 class="tail-btn"
                 title="Play unaligned section (read to end)"
+                aria-label="Play unaligned section (read to end)"
                 on:mouseenter={() => {
                   hideWordPopup();
                   playSentenceTail(sIdx);
                 }}
               >
-                ⟫
+                <svg
+                  viewBox="0 0 24 24"
+                  width="15"
+                  height="15"
+                  fill="currentColor"
+                  aria-hidden="true"
+                >
+                  <!-- play arrow reading up to a stop bar => "read to the end" -->
+                  <path d="M6 4v16l12-8z" />
+                  <rect x="20" y="4" width="2" height="16" rx="1" />
+                </svg>
               </button>
             {/if}
 
             <span class="translation-inline" class:pop-right={translationPopRight}>
               <button
                 class="translation-btn"
+                aria-label="Show translation"
                 on:mouseenter={(event) => {
                   hideWordPopup();
                   // Flip the popup to the right if it would clip off the left edge.
@@ -746,12 +827,43 @@
                 }}
                 on:mouseleave={() => toggleTranslation(sIdx, false)}
               >
-                🌐
+                <svg
+                  viewBox="0 0 24 24"
+                  width="16"
+                  height="16"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="2"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                  aria-hidden="true"
+                >
+                  <circle cx="12" cy="12" r="10" />
+                  <path d="M2 12h20" />
+                  <path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z" />
+                </svg>
               </button>
               {#if activeTranslation === sIdx}
                 <div class="translation-pop">
-                  <div class="translation-pop-label">Translation</div>
-                  <div class="translation-pop-text">{sentence.translation || '(no translation)'}</div>
+                  <div class="translation-pop-head">
+                    <svg
+                      viewBox="0 0 24 24"
+                      width="13"
+                      height="13"
+                      fill="none"
+                      stroke="currentColor"
+                      stroke-width="2"
+                      stroke-linecap="round"
+                      stroke-linejoin="round"
+                      aria-hidden="true"
+                    >
+                      <circle cx="12" cy="12" r="10" />
+                      <path d="M2 12h20" />
+                      <path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z" />
+                    </svg>
+                    Translation
+                  </div>
+                  <div class="translation-pop-body">{sentence.translation || '(no translation)'}</div>
                 </div>
               {/if}
             </span>

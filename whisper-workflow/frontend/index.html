@@ -4,6 +4,24 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Language Learning Helper</title>
+    <!--
+      Apply the theme before the app bundle loads so there is no flash of the
+      wrong colors. Resolves the stored preference (or the OS preference when
+      nothing is stored) to a concrete data-theme attribute on <html>.
+    -->
+    <script>
+      (function () {
+        var stored = localStorage.getItem('language-helper:theme');
+        var resolved =
+          stored === 'light' || stored === 'dark'
+            ? stored
+            : window.matchMedia &&
+                window.matchMedia('(prefers-color-scheme: dark)').matches
+              ? 'dark'
+              : 'light';
+        document.documentElement.setAttribute('data-theme', resolved);
+      })();
+    </script>
   </head>
   <body>
     <div id="app"></div>

@@ -3,13 +3,151 @@
  *
  * Imported once from `src/main.ts`. Class names are app-specific so a global
  * (unscoped) stylesheet is safe here and keeps the component files small.
+ *
+ * Colors live in CSS custom properties so the whole UI can be re-themed by
+ * toggling a single `data-theme="light"|"dark"` attribute on <html>. The light
+ * palette is defined in `:root`; the dark palette in `:root[data-theme="dark"]`.
+ * See `src/lib/theme.ts` and the inline script in `index.html` for how the
+ * attribute is resolved (stored preference, defaulting to the OS setting).
  */
+
+:root {
+  color-scheme: light;
+
+  /* Surfaces */
+  --bg: #f6f6f8;
+  --bg-elevated: #ffffff;
+  --border: #e5e7eb;
+  --border-strong: #d1d5db;
+  --border-row: #f1f5f9;
+
+  /* Text */
+  --text: #1a1a1a;
+  --text-strong: #111827;
+  --text-medium: #4b5563;
+  --text-muted: #6b7280;
+  --text-faint: #9ca3af;
+
+  /* Dropzone */
+  --dropzone-bg: #fafbfc;
+  --dropzone-border: #cbd5e1;
+  --dropzone-hover-bg: #f0f7ff;
+  --dropzone-hover-border: #93c5fd;
+
+  /* Accent (blue) */
+  --accent: #2563eb;
+  --accent-strong: #1d4ed8;
+  --accent-soft: #eff6ff;
+  --accent-soft-hover: #dbeafe;
+  --accent-border: #93c5fd;
+  --accent-shadow: rgba(37, 99, 235, 0.12);
+
+  /* Timeline */
+  --track-bg: #f3f4f6;
+  --track-progress: #3b82f6;
+  --chunk-bg: #9ca3af;
+  --chunk-outline: #f3f4f6;
+  --bookmark: #f59e0b;
+  --bookmark-hover: #d97706;
+  --playhead: #1d4ed8;
+  --playhead-ring: rgba(255, 255, 255, 0.9);
+  --label-bg: #0f172a;
+  --label-text: #ffffff;
+
+  /* Feedback */
+  --error: #b91c1c;
+  --flash-bg: #fef3c7;
+  --hover-bg: #f3f4f6;
+
+  /* Popups */
+  --pop-text: #1f2937;
+  --pop-body: #111827;
+  --pop-shadow-1: rgba(15, 23, 42, 0.16);
+  --pop-shadow-2: rgba(15, 23, 42, 0.08);
+  --popup-shadow: rgba(0, 0, 0, 0.18);
+
+  /* Table (info popup) */
+  --thead-bg: #f8fafc;
+  --thead-text: #64748b;
+  --thead-border: #e2e8f0;
+  --row-current-bg: #eff6ff;
+
+  /* Reveal highlights */
+  --revealed-orange: rgba(251, 146, 60, 0.18);
+  --revealed-red: rgba(239, 68, 68, 0.18);
+}
+
+:root[data-theme='dark'] {
+  color-scheme: dark;
+
+  /* Surfaces */
+  --bg: #0f1115;
+  --bg-elevated: #171a21;
+  --border: #262b34;
+  --border-strong: #3a404d;
+  --border-row: #1f242c;
+
+  /* Text */
+  --text: #e5e7eb;
+  --text-strong: #f3f4f6;
+  --text-medium: #9ca3af;
+  --text-muted: #a1a1aa;
+  --text-faint: #6b7280;
+
+  /* Dropzone */
+  --dropzone-bg: #14171d;
+  --dropzone-border: #3a404d;
+  --dropzone-hover-bg: rgba(37, 99, 235, 0.14);
+  --dropzone-hover-border: #2563eb;
+
+  /* Accent (blue) */
+  --accent: #60a5fa;
+  --accent-strong: #93c5fd;
+  --accent-soft: rgba(37, 99, 235, 0.2);
+  --accent-soft-hover: rgba(37, 99, 235, 0.3);
+  --accent-border: #2563eb;
+  --accent-shadow: rgba(37, 99, 235, 0.3);
+
+  /* Timeline */
+  --track-bg: #21262f;
+  --track-progress: #3b82f6;
+  --chunk-bg: #4b5563;
+  --chunk-outline: #21262f;
+  --bookmark: #f59e0b;
+  --bookmark-hover: #fbbf24;
+  --playhead: #60a5fa;
+  --playhead-ring: rgba(15, 23, 42, 0.9);
+  --label-bg: #e5e7eb;
+  --label-text: #0f172a;
+
+  /* Feedback */
+  --error: #f87171;
+  --flash-bg: rgba(245, 158, 11, 0.28);
+  --hover-bg: #21262f;
+
+  /* Popups */
+  --pop-text: #e5e7eb;
+  --pop-body: #f3f4f6;
+  --pop-shadow-1: rgba(0, 0, 0, 0.5);
+  --pop-shadow-2: rgba(0, 0, 0, 0.3);
+  --popup-shadow: rgba(0, 0, 0, 0.5);
+
+  /* Table (info popup) */
+  --thead-bg: #1b1f27;
+  --thead-text: #9ca3af;
+  --thead-border: #2a2f3a;
+  --row-current-bg: rgba(37, 99, 235, 0.16);
+
+  /* Reveal highlights */
+  --revealed-orange: rgba(251, 146, 60, 0.22);
+  --revealed-red: rgba(239, 68, 68, 0.24);
+}
 
 body {
   margin: 0;
   font-family: Inter, system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
-  background: #f6f6f8;
-  color: #1a1a1a;
+  background: var(--bg);
+  color: var(--text);
 }
 
 /* Layout */
@@ -20,30 +158,164 @@ body {
 }
 
 .card {
-  background: #fff;
-  border: 1px solid #e5e7eb;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border);
   border-radius: 12px;
   padding: 12px;
 }
 
-/* Loader */
-.loader h1 {
-  margin: 0 0 8px;
-  font-size: 1.25rem;
+/* Landing / app bar */
+.loader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 12px;
 }
 
-.loader p {
-  margin: 0 0 10px;
+/* Full landing hero, shown only before any content is loaded. */
+.loader.hero {
+  flex-direction: column;
+  justify-content: center;
+  max-width: 620px;
+  margin: 2vh auto 0;
+  text-align: center;
+  gap: 28px;
+  /* Less room above the brand, more between it and the drop zone, less below. */
+  padding: 20px 48px 18px;
+}
+
+.brand {
+  margin: 0;
+  font-size: 3rem;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+  color: var(--text-strong);
+  line-height: 1.1;
+}
+
+/* Compact wordmark shown after content has loaded. */
+.appbar-brand {
+  display: inline-flex;
+  align-items: center;
+  font-size: 1.25rem;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+  color: var(--text-strong);
+}
+
+.dropzone {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  border: 2px dashed var(--dropzone-border);
+  border-radius: 10px;
+  background: var(--dropzone-bg);
+  padding: 8px 14px;
+  cursor: pointer;
+  color: var(--text-strong);
+  font-size: 0.9rem;
+  font-weight: 600;
+  white-space: nowrap;
+  transition: border-color 150ms ease, background-color 150ms ease;
+}
+
+.dropzone:hover {
+  border-color: var(--dropzone-hover-border);
+  background: var(--dropzone-hover-bg);
+}
+
+.dropzone input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+  cursor: pointer;
+}
+
+/* Large vertical drop area used in the landing hero. */
+.dropzone.hero-drop {
+  flex-direction: column;
+  width: 100%;
+  padding: 32px 20px;
+  border-radius: 14px;
+  white-space: normal;
+}
+
+.dropzone-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  border-radius: 12px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  margin-bottom: 10px;
+  transition: background-color 150ms ease, color 150ms ease;
+}
+
+.dropzone:hover .dropzone-icon {
+  background: var(--accent-soft-hover);
+  color: var(--accent-strong);
+}
+
+.dropzone-title {
+  display: block;
+  font-size: 1rem;
+  font-weight: 600;
+  color: var(--text-strong);
+}
+
+.dropzone-sub {
+  display: block;
+  margin-top: 4px;
+  font-size: 0.85rem;
+  color: var(--text-muted);
+}
+
+.loader .hint,
+.loader .error {
+  margin: 16px 0 0;
 }
 
 .hint {
-  color: #6b7280;
+  color: var(--text-muted);
   font-size: 0.9rem;
 }
 
 .error {
-  color: #b91c1c;
+  color: var(--error);
   font-size: 0.9rem;
+}
+
+/* Theme toggle, sitting inline left of the play/pause button in the timeline. */
+.theme-toggle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  border-radius: 8px;
+  border: 1px solid var(--border-strong);
+  background: var(--bg-elevated);
+  color: var(--text-medium);
+  cursor: pointer;
+  transition: background-color 150ms ease, border-color 150ms ease, color 150ms ease;
+}
+
+.theme-toggle:hover {
+  background: var(--accent-soft);
+  border-color: var(--accent-border);
+  color: var(--accent);
+}
+
+.theme-toggle svg {
+  width: 17px;
+  height: 17px;
 }
 
 /* Timeline */
@@ -58,40 +330,124 @@ body {
   justify-content: space-between;
   align-items: center;
   margin-bottom: 6px;
-  color: #4b5563;
+  color: var(--text-medium);
   font-size: 0.9rem;
 }
 
-.seek {
-  width: 100%;
-  margin: 0;
-}
-
-.marker-lane {
+/* Single merged seek track: progress fill, mapped chunks, bookmarks, playhead. */
+.timeline-track {
   position: relative;
-  height: 12px;
-  margin-top: 4px;
+  height: 14px;
   border-radius: 999px;
-  background: #f3f4f6;
-  overflow: hidden;
+  background: var(--track-bg);
+  cursor: pointer;
+  touch-action: none;
 }
 
-.marker {
+.timeline-track.grabbing {
+  cursor: grabbing;
+}
+
+.track-progress {
+  position: absolute;
+  inset: 0 auto 0 0;
+  border-radius: 999px;
+  background: var(--track-progress);
+  opacity: 0.18;
+  pointer-events: none;
+}
+
+/*
+ * Mapped sentence chunks: neat inset tiles (not full-height pills). They sit
+ * slightly inside the track so their corners never poke past the rounded ends,
+ * and a thin gap separates adjacent segments so they read as distinct blocks.
+ */
+.track-chunk {
+  position: absolute;
+  top: 3px;
+  bottom: 3px;
+  height: auto;
+  border-radius: 2px;
+  background: var(--chunk-bg);
+  opacity: 0.4;
+  pointer-events: none;
+  box-shadow: 0 0 0 1px var(--chunk-outline);
+}
+
+/* A sentence without a finite end is shown as a thin point at its start. */
+.track-chunk-point {
+  width: 3px;
+  border-radius: 2px;
+  transform: translateX(-1.5px);
+}
+
+/*
+ * Bookmark marker: a wide transparent hit area (easier to click) centered on
+ * the bookmark time, holding a thin visible bar and a hover-only time label.
+ */
+.track-bookmark {
   position: absolute;
   top: 0;
-  width: 6px;
+  width: 24px;
   height: 100%;
-  border: 0;
   transform: translateX(-50%);
+  border: 0;
+  padding: 0;
+  background: transparent;
   cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  outline-offset: 1px;
 }
 
-.sentence-marker {
-  background: #9ca3af;
+.track-bookmark-bar {
+  width: 3px;
+  height: 100%;
+  border-radius: 2px;
+  background: var(--bookmark);
+  transition: width 120ms ease, background-color 120ms ease;
 }
 
-.bookmark-marker {
-  background: #f59e0b;
+.track-bookmark-label {
+  position: absolute;
+  top: -30px;
+  left: 50%;
+  transform: translateX(-50%);
+  white-space: nowrap;
+  font-size: 0.72rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: var(--label-text);
+  background: var(--label-bg);
+  border-radius: 6px;
+  padding: 2px 7px;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 120ms ease;
+}
+
+.track-bookmark:hover .track-bookmark-bar,
+.track-bookmark:focus-visible .track-bookmark-bar {
+  width: 5px;
+  background: var(--bookmark-hover);
+}
+
+.track-bookmark:hover .track-bookmark-label,
+.track-bookmark:focus-visible .track-bookmark-label {
+  opacity: 1;
+}
+
+.track-playhead {
+  position: absolute;
+  top: 0;
+  width: 3px;
+  height: 100%;
+  border-radius: 2px;
+  transform: translateX(-50%);
+  background: var(--playhead);
+  pointer-events: none;
+  box-shadow: 0 0 0 1px var(--playhead-ring);
 }
 
 .timeline-time {
@@ -106,11 +462,12 @@ body {
 
 .playback-btn,
 .bookmark-add {
-  border: 1px solid #d1d5db;
-  background: #fff;
+  border: 1px solid var(--border-strong);
+  background: var(--bg-elevated);
   border-radius: 8px;
   padding: 2px 8px;
   cursor: pointer;
+  color: var(--text);
 }
 
 .playback-btn {
@@ -122,8 +479,8 @@ body {
 }
 
 .playback-btn.playing {
-  background: #eff6ff;
-  border-color: #93c5fd;
+  background: var(--accent-soft);
+  border-color: var(--accent-border);
 }
 
 .playback-icon {
@@ -145,10 +502,11 @@ body {
 
 .bookmark-chip {
   display: inline-flex;
-  border: 1px solid #d1d5db;
+  border: 1px solid var(--border-strong);
   border-radius: 999px;
   overflow: hidden;
-  background: #fff;
+  background: var(--bg-elevated);
+  color: var(--text);
 }
 
 .bookmark-chip button {
@@ -156,11 +514,12 @@ body {
   background: transparent;
   padding: 3px 8px;
   cursor: pointer;
+  color: var(--text);
 }
 
 .bookmark-chip .remove {
-  color: #b91c1c;
-  border-left: 1px solid #e5e7eb;
+  color: var(--error);
+  border-left: 1px solid var(--border);
 }
 
 /* Sentence list */
@@ -174,7 +533,7 @@ body {
   gap: 10px;
   align-items: start;
   padding: 10px 0;
-  border-bottom: 1px solid #f1f5f9;
+  border-bottom: 1px solid var(--border-row);
 }
 
 .sentence-row:last-child {
@@ -188,7 +547,7 @@ body {
 
 @keyframes sentence-flash {
   0% {
-    background-color: #fef3c7;
+    background-color: var(--flash-bg);
   }
   100% {
     background-color: transparent;
@@ -203,24 +562,24 @@ body {
   width: 22px;
   height: 22px;
   margin-top: 2px;
-  border: 1px solid #d1d5db;
+  border: 1px solid var(--border-strong);
   border-radius: 6px;
-  background: #fff;
-  color: #6b7280;
+  background: var(--bg-elevated);
+  color: var(--text-muted);
   cursor: pointer;
   opacity: 0;
   transition: opacity 120ms ease, background-color 120ms ease, border-color 120ms ease, color 120ms ease;
 }
 
 .row-bookmark:hover {
-  background: #f3f4f6;
-  border-color: #9ca3af;
-  color: #4b5563;
+  background: var(--hover-bg);
+  border-color: var(--text-faint);
+  color: var(--text-medium);
 }
 
 /* Bookmarked sentences show a filled amber bookmark. */
 .row-bookmark.bookmarked {
-  color: #d97706;
+  color: var(--bookmark-hover);
 }
 
 /* Only reveal the button while hovering its sentence (or when focused by keyboard). */
@@ -231,7 +590,7 @@ body {
 
 .meta-col {
   font-size: 0.75rem;
-  color: #9ca3af;
+  color: var(--text-faint);
   line-height: 1.45;
 }
 
@@ -272,31 +631,49 @@ body {
 }
 
 .word.unaligned {
-  color: #9ca3af;
+  color: var(--text-faint);
   cursor: default;
 }
 
 .word.active {
-  background: #dbeafe;
+  background: var(--accent-soft-hover);
 }
 
 .revealed-orange {
-  background: rgba(251, 146, 60, 0.18);
+  background: var(--revealed-orange);
 }
 
 .revealed-red {
-  background: rgba(239, 68, 68, 0.18);
+  background: var(--revealed-red);
 }
 
 .tail-btn {
   margin-left: 8px;
-  border: 1px solid #d1d5db;
-  background: #fff;
-  color: #6b7280;
-  border-radius: 7px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: 1px solid var(--border-strong);
+  background: var(--bg-elevated);
+  color: var(--text-muted);
+  border-radius: 8px;
   cursor: pointer;
-  font-size: 0.75rem;
   vertical-align: middle;
+  transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease, box-shadow 120ms ease;
+}
+
+.tail-btn:hover {
+  background: var(--accent-soft);
+  border-color: var(--accent-border);
+  color: var(--accent);
+  box-shadow: 0 2px 6px var(--accent-shadow);
+}
+
+.tail-btn:focus-visible {
+  outline: 2px solid var(--accent-border);
+  outline-offset: 1px;
 }
 
 .translation-inline {
@@ -314,90 +691,153 @@ body {
 }
 
 .translation-btn {
-  border: 1px solid #d1d5db;
-  color: #6b7280;
-  background: #fff;
-  border-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   width: 28px;
   height: 28px;
+  padding: 0;
+  border: 1px solid var(--border-strong);
+  color: var(--text-muted);
+  background: var(--bg-elevated);
+  border-radius: 999px;
   cursor: pointer;
-  font-size: 0.8rem;
+  transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease, box-shadow 120ms ease;
+}
+
+.translation-btn:hover {
+  background: var(--accent-soft);
+  border-color: var(--accent-border);
+  color: var(--accent);
+  box-shadow: 0 2px 6px var(--accent-shadow);
+}
+
+.translation-btn:focus-visible {
+  outline: 2px solid var(--accent-border);
+  outline-offset: 1px;
 }
 
 .translation-pop {
   position: absolute;
   right: calc(100% + 10px);
-  top: 50%;
-  transform: translateY(-50%);
-  width: min(460px, 58vw);
-  background: #0f172a;
-  color: #f8fafc;
-  border: 1px solid rgba(148, 163, 184, 0.45);
+  top: 0;
+  width: fit-content;
+  max-width: min(460px, 58vw);
+  min-width: min(340px, 42vw);
+  background: var(--bg-elevated);
+  color: var(--pop-text);
+  border: 1px solid var(--border);
   border-radius: 12px;
-  padding: 12px 14px;
-  box-shadow: 0 10px 25px rgba(0, 0, 0, 0.25);
-  line-height: 1.45;
+  overflow: hidden;
+  /* Stronger shadow than a normal card so it clearly pops above the sentence text. */
+  box-shadow: 0 12px 30px var(--pop-shadow-1), 0 3px 10px var(--pop-shadow-2);
   z-index: 6;
 }
 
-.translation-pop-label {
-  font-size: 0.72rem;
+.translation-pop-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 14px;
+  background: var(--accent-soft);
+  border-bottom: 1px solid var(--accent-soft-hover);
+  font-size: 0.7rem;
+  font-weight: 600;
   letter-spacing: 0.08em;
   text-transform: uppercase;
-  color: #93c5fd;
-  margin-bottom: 6px;
+  color: var(--accent);
 }
 
-.translation-pop-text {
+.translation-pop-body {
+  padding: 12px 14px;
   font-size: 1.08rem;
   line-height: 1.55;
   font-weight: 500;
+  color: var(--pop-body);
 }
 
 /* Info popup */
 .info-pop {
   position: fixed;
+  display: flex;
+  flex-direction: column;
   width: min(820px, 92vw);
   max-height: min(360px, 58vh);
-  overflow: auto;
-  border: 1px solid #d1d5db;
+  overflow: hidden;
+  border: 1px solid var(--border-strong);
   border-radius: 10px;
-  background: #ffffff;
-  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.18);
+  background: var(--bg-elevated);
+  box-shadow: 0 10px 30px var(--popup-shadow);
   z-index: 10;
-  padding: 8px;
+  /* No horizontal or bottom padding so the table spans the full popup. */
+  padding: 8px 0 0;
 }
 
+/* Sticky, non-scrolling hint bar that stays pinned with the table header. */
 .info-title {
+  flex-shrink: 0;
   font-size: 0.75rem;
-  color: #4b5563;
+  color: var(--text-medium);
   margin-bottom: 6px;
+  padding: 0 8px;
+}
+
+/* Only the table body scrolls, so rows disappear behind the pinned header. */
+.info-body {
+  overflow: auto;
+  min-height: 0;
+  flex: 1 1 auto;
 }
 
 table {
   width: 100%;
-  border-collapse: collapse;
+  /* separate (not collapse) so the sticky header reliably paints over rows. */
+  border-collapse: separate;
+  border-spacing: 0;
   font-size: 0.8rem;
+  color: var(--text);
 }
 
 th,
 td {
-  border-bottom: 1px solid #f1f5f9;
+  border-bottom: 1px solid var(--border-row);
   padding: 4px 6px;
   text-align: left;
   vertical-align: top;
 }
 
 th {
-  color: #6b7280;
-  font-weight: 600;
-  background: #f8fafc;
   position: sticky;
   top: 0;
+  z-index: 1;
+  font-size: 0.62rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--thead-text);
+  background: var(--thead-bg);
+  padding: 5px 8px;
+  border-bottom: 1px solid var(--thead-border);
+  box-shadow: 0 1px 0 var(--thead-border);
+  white-space: nowrap;
+}
+
+/* Add a subtle blue accent to the first (Phrase) header. */
+th:first-child {
+  color: var(--accent);
+}
+
+.info-pop th + th {
+  border-left: 1px solid var(--border-row);
+}
+
+/* Tighter cell padding to match the smaller header labels. */
+td {
+  padding: 4px 8px;
 }
 
 tr.current td {
-  background: #eff6ff;
+  background: var(--row-current-bg);
 }
 
 /* Responsive */
