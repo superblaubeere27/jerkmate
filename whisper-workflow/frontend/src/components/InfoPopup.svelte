@@ -16,7 +16,7 @@
   export let revealState: Record<string, number>;
   export let infoPopStyle: string;
 
-  let infoPopEl: HTMLElement | null = null;
+  let infoBodyEl: HTMLElement | null = null;
   let scrollRaf: number | null = null;
 
   function phraseRevealKey(sentenceIndex: number, phraseIndex: number): string {
@@ -36,11 +36,11 @@
 
   /** Pin the active row to the bottom of the table. Idempotent, so races are harmless. */
   function centerActiveWord(): void {
-    if (!activeWord || !infoPopEl) return;
-    infoPopEl.scrollTop = infoPopEl.scrollHeight;
+    if (!activeWord || !infoBodyEl) return;
+    infoBodyEl.scrollTop = infoBodyEl.scrollHeight;
     if (scrollRaf !== null) cancelAnimationFrame(scrollRaf);
     scrollRaf = requestAnimationFrame(() => {
-      if (infoPopEl) infoPopEl.scrollTop = infoPopEl.scrollHeight;
+      if (infoBodyEl) infoBodyEl.scrollTop = infoBodyEl.scrollHeight;
       scrollRaf = null;
     });
   }
@@ -63,16 +63,17 @@
 
 {#if activeWord && activeSentence}
   {@const activePhraseIndex = activeSentence.words[activeWord.wordIndex].phraseIndex}
-  <aside class="info-pop" bind:this={infoPopEl} style={infoPopStyle}>
+  <aside class="info-pop" style={infoPopStyle}>
     <div class="info-title">Press <b>S</b> to reveal lemma info (double-press for full row). Press <b>D</b> to repeat current word.</div>
+    <div class="info-body" bind:this={infoBodyEl}>
     <table>
       <thead>
         <tr>
-          <th>phrase</th>
-          <th>lemma</th>
-          <th>lemmaTranslation</th>
-          <th>role</th>
-          <th>translation</th>
+          <th>Phrase</th>
+          <th>Lemma</th>
+          <th>Lemma translation</th>
+          <th>Role</th>
+          <th>Translation</th>
         </tr>
       </thead>
       <tbody>
@@ -88,5 +89,6 @@
         {/each}
       </tbody>
     </table>
+    </div>
   </aside>
 {/if}
