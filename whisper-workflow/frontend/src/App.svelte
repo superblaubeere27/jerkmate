@@ -448,18 +448,17 @@
     audioPlayer()?.playSegment(word.start!, word.end!);
   }
 
-  function onKeyDown(event: KeyboardEvent) {
-    const key = event.key.toLowerCase();
-    if (key !== 's' && key !== 'd') return;
+  /**
+   * Run the shared S / D action (also used by the mouse side buttons).
+   * `action` is the normalized key: 's' reveals a word level, 'd' repeats it.
+   */
+  function handleAction(action: 's' | 'd') {
     if (!activeWord || !activeSentence) return;
 
-    if (key === 'd') {
-      event.preventDefault();
+    if (action === 'd') {
       repeatCurrentWord();
       return;
     }
-
-    event.preventDefault();
 
     const sentenceIndex = activeWord.sentenceIndex;
     const wordIndex = activeWord.wordIndex;
@@ -480,6 +479,79 @@
 
     lastSPressAt = now;
     lastSPressKey = revealKey;
+  }
+
+  function onKeyDown(event: KeyboardEvent) {
+    // Some mice map their side buttons at the OS/driver level to Alt+Left /
+    // Alt+Right (the browser back / forward shortcut). No mouse button event
+    // reaches us then, so intercept the keydown: treat Alt+Right as the front
+    // button (S) and Alt+Left as the back button (D), and block the nav.
+    if (event.altKey && !event.ctrlKey && !event.metaKey) {
+      if (event.key === 'ArrowLeft') {
+        event.preventDefault();
+        handleAction('d');
+        return;
+      }
+      if (event.key === 'ArrowRight') {
+        event.preventDefault();
+        handleAction('s');
+        return;
+      }
+    }
+
+    const key = event.key.toLowerCase();
+    // Accept the Latin S/D plus the Cyrillic 'с' (U+0441, like S) and
+    // 'д' (U+0434, like D) so the shortcuts work on a Russian layout too.
+    const isS = key === 's' || key === '\u0441';
+    const isD = key === 'd' || key === '\u0434';
+    if (!isS && !isD) return;
+
+    event.preventDefault();
+    handleAction(isD ? 'd' : 's');
+  }
+
+  /** True when the event is a back/forward side-button (mouse or pointer). */
+  function isSideButton(button: number) {
+    return button === 3 || button === 4;
+  }
+
+  /**
+   * Left-side mouse buttons: the front (forward) button acts as S and the back
+   * button acts as D. In the DOM spec button 4 is the "forward" side button (the
+   * front thumb button) and button 3 is the "back" side button (the rear thumb
+   * button) on a normal right-handed mouse.
+   */
+  function onMouseDown(event: MouseEvent) {
+    if (event.button === 4) {
+      event.preventDefault();
+      handleAction('s');
+    } else if (event.button === 3) {
+      event.preventDefault();
+      handleAction('d');
+    }
+  }
+
+  /** Swallow navigation on release/click of the side buttons (no action here). */
+  function onMouseUp(event: MouseEvent) {
+    if (isSideButton(event.button)) event.preventDefault();
+  }
+
+  /**
+   * Some browsers run back/forward navigation as the default action of the
+   * `auxclick` event (fired for any non-primary button), so block it there too.
+   */
+  function onAuxClick(event: MouseEvent) {
+    if (isSideButton(event.button)) event.preventDefault();
+  }
+
+  // Pointer events accompany the same physical presses; a few browsers only
+  // honor preventDefault on them, so guard those as well (no action here).
+  function onPointerDown(event: PointerEvent) {
+    if (isSideButton(event.button)) event.preventDefault();
+  }
+
+  function onPointerUp(event: PointerEvent) {
+    if (isSideButton(event.button)) event.preventDefault();
   }
 
   /* -------------------------------------------------------------------------
@@ -617,11 +689,24 @@
       viewportHeight = window.innerHeight;
     };
 
+    // Listen in the capture phase so we run before the browser commits the
+    // side-button navigation, and cover every event that may carry it.
+    const capture = true;
     window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('mousedown', onMouseDown, capture);
+    window.addEventListener('mouseup', onMouseUp, capture);
+    window.addEventListener('auxclick', onAuxClick, capture);
+    window.addEventListener('pointerdown', onPointerDown, capture);
+    window.addEventListener('pointerup', onPointerUp, capture);
     window.addEventListener('resize', onResize);
 
     return () => {
       window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('mousedown', onMouseDown, capture);
+      window.removeEventListener('mouseup', onMouseUp, capture);
+      window.removeEventListener('auxclick', onAuxClick, capture);
+      window.removeEventListener('pointerdown', onPointerDown, capture);
+      window.removeEventListener('pointerup', onPointerUp, capture);
       window.removeEventListener('resize', onResize);
     };
   });
